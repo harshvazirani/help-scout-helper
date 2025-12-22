@@ -1,0 +1,13 @@
+# Copy this file to docker-compose.override.yml to customize your local development setup
+# docker-compose.override.yml is automatically loaded by docker-compose and is git-ignored
+
+version: '3.8'
+
+services:
+  web:
+    environment:
+      # Override database connection if needed
+      # DATABASE_URL: postgres://postgres:postgres@db:5432/help_scout_helper_development
+      # REDIS_URL: redis://redis:6379/0
+    volumes:
+      # Add any additional volume mounts here

@@ -1,0 +1,13 @@
+local:
+  service: Disk
+  root: <%= Rails.root.join("storage") %>
+
+# Use separate path in test to avoid clobbering dev uploads.
+test:
+  service: Disk
+  root: <%= Rails.root.join("tmp/storage") %>
+
+# Production: configure via env (S3, GCS, etc.) before deploying.
+production:
+  service: Disk
+  root: <%= ENV.fetch("ACTIVE_STORAGE_ROOT", Rails.root.join("storage")) %>
