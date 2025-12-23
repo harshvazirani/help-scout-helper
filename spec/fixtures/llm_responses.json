@@ -1,0 +1,41 @@
+{
+  "valid_classification": {
+    "priority_tag": "priority 5 incorporation pre-sales",
+    "enhancer_tags": ["priority enhancer time sensitive"],
+    "confidence": 0.92,
+    "notes": "Customer is a startup founder asking about Delaware C-Corp formation with a tight deadline (YC interview in 2 weeks). Time sensitive due to investor timeline."
+  },
+  "invalid_priority_tag": {
+    "priority_tag": "priority 99 nonexistent",
+    "enhancer_tags": ["priority enhancer time sensitive"],
+    "confidence": 0.75,
+    "notes": "This response has an invalid priority tag."
+  },
+  "invalid_enhancer_tags": {
+    "priority_tag": "priority 8 general",
+    "enhancer_tags": ["priority enhancer unknown tag", "priority enhancer time sensitive"],
+    "confidence": 0.80,
+    "notes": "This response has one valid and one invalid enhancer tag."
+  },
+  "missing_enhancer_tags": {
+    "priority_tag": "priority 8 general"
+  },
+  "empty_priority_tag": {
+    "priority_tag": "",
+    "enhancer_tags": [],
+    "confidence": 0.5
+  },
+  "uppercase_tags": {
+    "priority_tag": "PRIORITY 8 GENERAL",
+    "enhancer_tags": ["PRIORITY ENHANCER VIP"],
+    "confidence": 0.75
+  },
+  "with_deterministic_enhancers": {
+    "priority_tag": "priority 8 general",
+    "enhancer_tags": ["priority enhancer 1+ day old", "priority enhancer time sensitive"],
+    "confidence": 0.8,
+    "notes": "Test with deterministic enhancers that should be stripped"
+  },
+  "markdown_wrapped": "```json\n{\n  \"priority_tag\": \"priority 8 general\",\n  \"enhancer_tags\": [\"priority enhancer vip\"],\n  \"confidence\": 0.85,\n  \"notes\": \"Test with markdown\"\n}\n```"
+}
+

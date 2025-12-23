@@ -1,0 +1,189 @@
+{
+  "id": 12345,
+  "number": 101,
+  "threads": 3,
+  "type": "email",
+  "folderId": 11,
+  "status": "active",
+  "state": "published",
+  "subject": "Question about Delaware C-Corp formation",
+  "preview": "Thanks for the quick response! Yes, please send the details...",
+  "mailboxId": 1,
+  "assignee": {
+    "id": 99,
+    "type": "user",
+    "first": "Support",
+    "last": "Agent",
+    "email": "support@clerky.com"
+  },
+  "createdBy": {
+    "id": 12,
+    "type": "customer",
+    "email": "founder@startup.com"
+  },
+  "createdAt": "2024-01-15T10:00:00Z",
+  "userUpdatedAt": "2024-01-15T10:30:00Z",
+  "customerWaitingSince": {
+    "time": "2024-01-15T11:00:00Z",
+    "friendly": "3 hours ago"
+  },
+  "source": {
+    "type": "email",
+    "via": "customer"
+  },
+  "tags": [
+    {
+      "id": 9150,
+      "color": "#929499",
+      "tag": "new-customer"
+    }
+  ],
+  "cc": [],
+  "bcc": [],
+  "primaryCustomer": {
+    "id": 238604,
+    "type": "customer",
+    "first": "Jane",
+    "last": "Founder",
+    "email": "founder@startup.com"
+  },
+  "customFields": [],
+  "_embedded": {
+    "threads": [
+      {
+        "id": 1001,
+        "type": "customer",
+        "status": "active",
+        "state": "published",
+        "action": {
+          "type": "default",
+          "text": ""
+        },
+        "body": "<p>Hi there,</p><p>I'm looking to form a Delaware C-Corp for my startup. We're planning to raise a seed round from YC in the next few weeks. I have a few questions:</p><ol><li>How long does the incorporation process take?</li><li>What documents will I receive?</li><li>Can you help with the 83(b) elections?</li></ol><p>Thanks!</p>",
+        "source": {
+          "type": "email",
+          "via": "customer"
+        },
+        "customer": {
+          "id": 238604,
+          "type": "customer",
+          "first": "Jane",
+          "last": "Founder",
+          "email": "founder@startup.com"
+        },
+        "createdBy": {
+          "id": 238604,
+          "type": "customer",
+          "email": "founder@startup.com"
+        },
+        "assignedTo": {
+          "id": 99,
+          "type": "user",
+          "first": "Support",
+          "last": "Agent",
+          "email": "support@clerky.com"
+        },
+        "savedReplyId": 0,
+        "to": ["support@clerky.com"],
+        "cc": [],
+        "bcc": [],
+        "createdAt": "2024-01-15T10:00:00Z",
+        "openedAt": "2024-01-15T10:05:00Z"
+      },
+      {
+        "id": 1002,
+        "type": "message",
+        "status": "active",
+        "state": "published",
+        "action": {
+          "type": "default",
+          "text": ""
+        },
+        "body": "<p>Hi!</p><p>Thanks for reaching out. Great questions! Here's some information:</p><p>1. Delaware incorporation typically takes 1-2 business days with our standard service.<br>2. You'll receive the Certificate of Incorporation, Bylaws, and other formation documents.<br>3. Yes, we can absolutely help with 83(b) elections!</p><p>Would you like me to send over more details about our incorporation packages?</p>",
+        "source": {
+          "type": "email",
+          "via": "user"
+        },
+        "customer": {
+          "id": 238604,
+          "type": "customer",
+          "first": "Jane",
+          "last": "Founder",
+          "email": "founder@startup.com"
+        },
+        "createdBy": {
+          "id": 99,
+          "type": "user",
+          "first": "Support",
+          "last": "Agent",
+          "email": "support@clerky.com"
+        },
+        "assignedTo": {
+          "id": 99,
+          "type": "user",
+          "first": "Support",
+          "last": "Agent",
+          "email": "support@clerky.com"
+        },
+        "savedReplyId": 0,
+        "to": ["founder@startup.com"],
+        "cc": [],
+        "bcc": [],
+        "createdAt": "2024-01-15T10:30:00Z"
+      },
+      {
+        "id": 1003,
+        "type": "customer",
+        "status": "active",
+        "state": "published",
+        "action": {
+          "type": "default",
+          "text": ""
+        },
+        "body": "<p>Thanks for the quick response!</p><p>Yes, please send the details. Also, our YC interview is in 2 weeks and we need to have the company formed by then. Is that doable?</p><p>This is pretty time sensitive for us.</p>",
+        "source": {
+          "type": "email",
+          "via": "customer"
+        },
+        "customer": {
+          "id": 238604,
+          "type": "customer",
+          "first": "Jane",
+          "last": "Founder",
+          "email": "founder@startup.com"
+        },
+        "createdBy": {
+          "id": 238604,
+          "type": "customer",
+          "email": "founder@startup.com"
+        },
+        "assignedTo": {
+          "id": 99,
+          "type": "user",
+          "first": "Support",
+          "last": "Agent",
+          "email": "support@clerky.com"
+        },
+        "savedReplyId": 0,
+        "to": ["support@clerky.com"],
+        "cc": [],
+        "bcc": [],
+        "createdAt": "2024-01-15T11:00:00Z"
+      }
+    ]
+  },
+  "_links": {
+    "self": {
+      "href": "https://api.helpscout.net/v2/conversations/12345"
+    },
+    "mailbox": {
+      "href": "https://api.helpscout.net/v2/mailboxes/1"
+    },
+    "primaryCustomer": {
+      "href": "https://api.helpscout.net/v2/customers/238604"
+    },
+    "threads": {
+      "href": "https://api.helpscout.net/v2/conversations/12345/threads"
+    }
+  }
+}
