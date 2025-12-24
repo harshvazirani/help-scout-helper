@@ -185,24 +185,5 @@ RSpec.describe HelpScout::ResponseHandler do
       end
     end
   end
-
-  describe "#parse_json" do
-    it "parses valid JSON" do
-      result = handler.parse_json('{"key": "value"}')
-      expect(result).to eq({ "key" => "value" })
-    end
-
-    it "returns empty hash for nil" do
-      expect(handler.parse_json(nil)).to eq({})
-    end
-
-    it "returns empty hash for blank string" do
-      expect(handler.parse_json("")).to eq({})
-    end
-
-    it "returns empty hash for invalid JSON" do
-      expect(handler.parse_json("not json")).to eq({})
-    end
-  end
 end
 

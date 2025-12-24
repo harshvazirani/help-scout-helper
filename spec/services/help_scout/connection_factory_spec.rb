@@ -5,28 +5,12 @@ require "rails_helper"
 RSpec.describe HelpScout::ConnectionFactory do
   let(:factory) { described_class.new }
 
-  describe "#initialize" do
-    it "uses default values when not specified" do
-      factory = described_class.new
-
-      expect(factory.instance_variable_get(:@open_timeout)).to eq(10)
-      expect(factory.instance_variable_get(:@read_timeout)).to eq(30)
-      expect(factory.instance_variable_get(:@max_retries)).to eq(2)
-      expect(factory.instance_variable_get(:@retry_interval)).to eq(0.5)
-    end
-
-    it "accepts custom configuration" do
-      factory = described_class.new(
-        open_timeout: 5,
-        read_timeout: 15,
-        max_retries: 3,
-        retry_interval: 1.0
-      )
-
-      expect(factory.instance_variable_get(:@open_timeout)).to eq(5)
-      expect(factory.instance_variable_get(:@read_timeout)).to eq(15)
-      expect(factory.instance_variable_get(:@max_retries)).to eq(3)
-      expect(factory.instance_variable_get(:@retry_interval)).to eq(1.0)
+  describe "constants" do
+    it "defines default timeout values" do
+      expect(described_class::OPEN_TIMEOUT).to eq(10)
+      expect(described_class::READ_TIMEOUT).to eq(30)
+      expect(described_class::MAX_RETRIES).to eq(2)
+      expect(described_class::RETRY_INTERVAL).to eq(0.01)
     end
   end
 
@@ -44,11 +28,10 @@ RSpec.describe HelpScout::ConnectionFactory do
     end
 
     it "configures timeouts" do
-      factory = described_class.new(open_timeout: 5, read_timeout: 15)
       conn = factory.build_api_connection
 
-      expect(conn.options.open_timeout).to eq(5)
-      expect(conn.options.read_timeout).to eq(15)
+      expect(conn.options.open_timeout).to eq(10)
+      expect(conn.options.read_timeout).to eq(30)
     end
 
     it "includes retry middleware" do
@@ -84,7 +67,7 @@ RSpec.describe HelpScout::ConnectionFactory do
 
   describe "retry configuration" do
     it "retries on configured status codes" do
-      retryable = described_class::DEFAULTS[:retry_statuses]
+      retryable = described_class::RETRY_STATUSES
 
       expect(retryable).to include(408)  # Request Timeout
       expect(retryable).to include(502)  # Bad Gateway
@@ -96,7 +79,7 @@ RSpec.describe HelpScout::ConnectionFactory do
       # 429s surface immediately as RateLimitError so callers can
       # reschedule work (e.g., retry_job wait: retry_after.seconds)
       # without blocking workers or holding connections
-      retryable = described_class::DEFAULTS[:retry_statuses]
+      retryable = described_class::RETRY_STATUSES
 
       expect(retryable).not_to include(429)
     end

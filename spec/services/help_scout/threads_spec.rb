@@ -192,58 +192,5 @@ RSpec.describe HelpScout::Threads do
       end
     end
   end
-
-  describe "instance methods" do
-    subject(:threads) { described_class.new(mock_client) }
-
-    describe "#list" do
-      it "delegates to client and extracts threads" do
-        expect(mock_client).to receive(:fetch_conversation_threads).with(123).and_return(threads_response.deep_stringify_keys)
-
-        result = threads.list(123)
-
-        expect(result.length).to eq(3)
-      end
-    end
-
-    describe "#latest" do
-      it "returns first thread from list" do
-        expect(mock_client).to receive(:fetch_conversation_threads).with(123).and_return(threads_response.deep_stringify_keys)
-
-        result = threads.latest(123)
-
-        expect(result["id"]).to eq(1)
-      end
-    end
-
-    describe "#latest_customer" do
-      it "returns first customer thread" do
-        expect(mock_client).to receive(:fetch_conversation_threads).with(123).and_return(threads_response.deep_stringify_keys)
-
-        result = threads.latest_customer(123)
-
-        expect(result["type"]).to eq("customer")
-      end
-    end
-
-    describe "#latest_agent_reply" do
-      it "returns first agent reply (type: message)" do
-        expect(mock_client).to receive(:fetch_conversation_threads).with(123).and_return(threads_response.deep_stringify_keys)
-
-        result = threads.latest_agent_reply(123)
-
-        expect(result["type"]).to eq("message")
-      end
-    end
-
-    describe "#customer_messages_since_last_agent_reply" do
-      it "counts customer messages before agent reply" do
-        # Customer, reply, customer - should count 1
-        expect(mock_client).to receive(:fetch_conversation_threads).with(123).and_return(threads_response.deep_stringify_keys)
-
-        expect(threads.customer_messages_since_last_agent_reply(123)).to eq(1)
-      end
-    end
-  end
 end
 

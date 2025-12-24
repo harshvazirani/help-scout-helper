@@ -6,7 +6,12 @@ RSpec.describe HelpScout::TokenManager do
   let(:client_id) { "test_client_id" }
   let(:client_secret) { "test_client_secret" }
   let(:access_token) { "test_access_token_abc123" }
-  let(:manager) { described_class.new(client_id: client_id, client_secret: client_secret) }
+
+  before do
+    stub_const("ENV", ENV.to_hash.merge("HELPSCOUT_APP_ID" => client_id, "HELPSCOUT_APP_SECRET" => client_secret))
+  end
+
+  let(:manager) { described_class.new }
 
   let(:token_response) do
     {
@@ -24,17 +29,21 @@ RSpec.describe HelpScout::TokenManager do
 
   describe "#initialize" do
     it "raises ArgumentError when client_id is missing" do
-      expect { described_class.new(client_id: nil, client_secret: client_secret) }
+      stub_const("ENV", ENV.to_hash.except("HELPSCOUT_APP_ID"))
+
+      expect { described_class.new }
         .to raise_error(ArgumentError, /client_id is required/)
     end
 
     it "raises ArgumentError when client_secret is missing" do
-      expect { described_class.new(client_id: client_id, client_secret: nil) }
+      stub_const("ENV", ENV.to_hash.except("HELPSCOUT_APP_SECRET"))
+
+      expect { described_class.new }
         .to raise_error(ArgumentError, /client_secret is required/)
     end
 
     it "accepts valid credentials" do
-      expect { described_class.new(client_id: client_id, client_secret: client_secret) }
+      expect { described_class.new }
         .not_to raise_error
     end
   end
@@ -112,29 +121,6 @@ RSpec.describe HelpScout::TokenManager do
       manager.access_token
 
       expect(token_stub).to have_been_requested.twice
-    end
-  end
-
-  describe "#token_valid?" do
-    it "returns false when no token is cached" do
-      expect(manager.token_valid?).to be false
-    end
-
-    it "returns true after fetching token" do
-      stub_token_request
-
-      manager.access_token
-
-      expect(manager.token_valid?).to be true
-    end
-
-    it "returns false after invalidation" do
-      stub_token_request
-
-      manager.access_token
-      manager.invalidate!
-
-      expect(manager.token_valid?).to be false
     end
   end
 

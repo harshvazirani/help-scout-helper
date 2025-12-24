@@ -17,30 +17,27 @@ namespace :help_scout do
     puts
 
     # =========================================================================
-    # 1. List Conversations (to get a conversation ID for other tests)
+    # 1. Get unassigned conversations (to get a conversation ID for other tests)
     # =========================================================================
     puts "─" * 70
-    puts "1. Testing ApiClient#list_conversations"
+    puts "1. Getting unassigned conversations for testing"
     puts "─" * 70
 
     begin
-      response = client.list_conversations(per_page: 5)
-      conversations = response.dig("_embedded", "conversations") || []
+      unassigned = HelpScout::Conversations.unassigned(per_page: 5)
 
-      if conversations.any?
-        puts "   ✓ Found #{conversations.size} conversations"
-        conversation = conversations.first
+      if unassigned.any?
+        puts "   ✓ Found #{unassigned.size} unassigned conversations"
+        conversation = unassigned.first
         conversation_id = conversation["id"]
         puts "   ✓ Using conversation ##{conversation_id}: #{conversation['subject']&.truncate(50)}"
-        results[:passed] << "list_conversations"
       else
-        puts "   ⚠ No conversations found - some tests will be skipped"
+        puts "   ⚠ No unassigned conversations found - some tests will be skipped"
         conversation_id = nil
-        results[:passed] << "list_conversations (empty)"
       end
     rescue => e
       puts "   ✗ FAILED: #{e.class} - #{e.message}"
-      results[:failed] << "list_conversations"
+      puts "   ⚠ Some tests will be skipped"
       conversation_id = nil
     end
     puts
@@ -106,20 +103,21 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 5. List Tags
+      # 5. Get Conversation (to extract tags)
       # =========================================================================
       puts "─" * 70
-      puts "5. Testing ApiClient#list_tags"
+      puts "5. Testing get conversation for tags"
       puts "─" * 70
 
       begin
-        tags = client.list_tags(conversation_id)
+        conversation = client.get_conversation(conversation_id)
+        tags = (conversation["tags"] || []).map { |t| t["tag"] || t["name"] }.compact
         puts "   ✓ Retrieved #{tags.size} tags: #{tags.join(', ').truncate(60)}"
         original_tags = tags
-        results[:passed] << "list_tags"
+        results[:passed] << "get_conversation (tags)"
       rescue => e
         puts "   ✗ FAILED: #{e.class} - #{e.message}"
-        results[:failed] << "list_tags"
+        results[:failed] << "get_conversation (tags)"
         original_tags = nil
       end
       puts
@@ -180,44 +178,6 @@ namespace :help_scout do
         results[:failed] << "get_customer"
       end
       puts
-
-      # =========================================================================
-      # 8. Patch Conversation (read subject, update, restore)
-      # =========================================================================
-      puts "─" * 70
-      puts "8. Testing ApiClient#patch_conversation"
-      puts "─" * 70
-
-      begin
-        conversation = client.get_conversation(conversation_id)
-        original_subject = conversation["subject"]
-
-        # Update subject
-        test_subject = "#{original_subject} [API Test]"
-        client.patch_conversation(conversation_id, "replace", "/subject", test_subject)
-        puts "   ✓ Updated subject successfully"
-
-        # Verify update
-        updated = client.get_conversation(conversation_id)
-        if updated["subject"] == test_subject
-          puts "   ✓ Verified subject was updated"
-        end
-
-        # Restore original
-        client.patch_conversation(conversation_id, "replace", "/subject", original_subject)
-        puts "   ✓ Restored original subject"
-        results[:passed] << "patch_conversation"
-      rescue => e
-        puts "   ✗ FAILED: #{e.class} - #{e.message}"
-        results[:failed] << "patch_conversation"
-        # Try to restore
-        begin
-          client.patch_conversation(conversation_id, "replace", "/subject", original_subject) if original_subject
-        rescue
-          # Ignore restore errors
-        end
-      end
-      puts
     end
 
     # =========================================================================
@@ -229,27 +189,10 @@ namespace :help_scout do
     puts
 
     # =========================================================================
-    # 9. Conversations.list
+    # 8. Conversations.unassigned
     # =========================================================================
     puts "─" * 70
-    puts "9. Testing HelpScout::Conversations.list"
-    puts "─" * 70
-
-    begin
-      conversations = HelpScout::Conversations.list(per_page: 3)
-      puts "   ✓ Retrieved #{conversations.size} conversations"
-      results[:passed] << "Conversations.list"
-    rescue => e
-      puts "   ✗ FAILED: #{e.class} - #{e.message}"
-      results[:failed] << "Conversations.list"
-    end
-    puts
-
-    # =========================================================================
-    # 10. Conversations.unassigned
-    # =========================================================================
-    puts "─" * 70
-    puts "10. Testing HelpScout::Conversations.unassigned"
+    puts "8. Testing HelpScout::Conversations.unassigned"
     puts "─" * 70
 
     begin
@@ -263,10 +206,10 @@ namespace :help_scout do
     puts
 
     # =========================================================================
-    # 10b. Conversations.get_all_unassigned
+    # 9. Conversations.get_all_unassigned
     # =========================================================================
     puts "─" * 70
-    puts "10b. Testing HelpScout::Conversations.get_all_unassigned"
+    puts "9. Testing HelpScout::Conversations.get_all_unassigned"
     puts "─" * 70
 
     begin
@@ -281,10 +224,10 @@ namespace :help_scout do
 
     if conversation_id
       # =========================================================================
-      # 11. Conversations.get
+      # 10. Conversations.get
       # =========================================================================
       puts "─" * 70
-      puts "11. Testing HelpScout::Conversations.get"
+      puts "10. Testing HelpScout::Conversations.get"
       puts "─" * 70
 
       begin
@@ -298,10 +241,10 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 12. Conversations.get_with_threads
+      # 11. Conversations.get_with_threads
       # =========================================================================
       puts "─" * 70
-      puts "12. Testing HelpScout::Conversations.get_with_threads"
+      puts "11. Testing HelpScout::Conversations.get_with_threads"
       puts "─" * 70
 
       begin
@@ -316,10 +259,10 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 13. Conversations.tags
+      # 12. Conversations.tags
       # =========================================================================
       puts "─" * 70
-      puts "13. Testing HelpScout::Conversations.tags"
+      puts "12. Testing HelpScout::Conversations.tags"
       puts "─" * 70
 
       begin
@@ -333,10 +276,10 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 14. Conversations.get_customer
+      # 13. Conversations.get_customer
       # =========================================================================
       puts "─" * 70
-      puts "14. Testing HelpScout::Conversations.get_customer"
+      puts "13. Testing HelpScout::Conversations.get_customer"
       puts "─" * 70
 
       begin
@@ -356,6 +299,9 @@ namespace :help_scout do
         results[:failed] << "Conversations.get_customer"
       end
       puts
+    else
+      puts "⚠ Skipping conversation-specific facade tests (no conversation ID available)"
+      puts
     end
 
     # =========================================================================
@@ -368,10 +314,10 @@ namespace :help_scout do
 
     if conversation_id
       # =========================================================================
-      # 15. Threads.list
+      # 14. Threads.list
       # =========================================================================
       puts "─" * 70
-      puts "15. Testing HelpScout::Threads.list"
+      puts "14. Testing HelpScout::Threads.list"
       puts "─" * 70
 
       begin
@@ -385,10 +331,10 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 16. Threads.latest
+      # 15. Threads.latest
       # =========================================================================
       puts "─" * 70
-      puts "16. Testing HelpScout::Threads.latest"
+      puts "15. Testing HelpScout::Threads.latest"
       puts "─" * 70
 
       begin
@@ -406,10 +352,10 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 17. Threads.latest_customer
+      # 16. Threads.latest_customer
       # =========================================================================
       puts "─" * 70
-      puts "17. Testing HelpScout::Threads.latest_customer"
+      puts "16. Testing HelpScout::Threads.latest_customer"
       puts "─" * 70
 
       begin
@@ -427,10 +373,10 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 18. Threads.latest_agent_reply
+      # 17. Threads.latest_agent_reply
       # =========================================================================
       puts "─" * 70
-      puts "18. Testing HelpScout::Threads.latest_agent_reply"
+      puts "17. Testing HelpScout::Threads.latest_agent_reply"
       puts "─" * 70
 
       begin
@@ -448,27 +394,10 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 19. Threads.count
+      # 18. Threads.customer_messages_since_last_agent_reply
       # =========================================================================
       puts "─" * 70
-      puts "19. Testing HelpScout::Threads.count"
-      puts "─" * 70
-
-      begin
-        count = HelpScout::Threads.count(conversation_id)
-        puts "   ✓ Thread count: #{count}"
-        results[:passed] << "Threads.count"
-      rescue => e
-        puts "   ✗ FAILED: #{e.class} - #{e.message}"
-        results[:failed] << "Threads.count"
-      end
-      puts
-
-      # =========================================================================
-      # 20. Threads.customer_messages_since_last_agent_reply
-      # =========================================================================
-      puts "─" * 70
-      puts "20. Testing HelpScout::Threads.customer_messages_since_last_agent_reply"
+      puts "19. Testing HelpScout::Threads.customer_messages_since_last_agent_reply"
       puts "─" * 70
 
       begin
