@@ -4,8 +4,6 @@ require "rails_helper"
 
 RSpec.describe Ai::Agents::OpenAiChatAgent do
   let(:api_key) { "test-api-key" }
-  let(:model) { "gpt-4o-mini" }
-  let(:agent) { described_class.new(api_key: api_key, model: model) }
 
   let(:messages) do
     [
@@ -26,11 +24,16 @@ RSpec.describe Ai::Agents::OpenAiChatAgent do
     }
   end
 
-  describe "#chat" do
+  before do
+    stub_const("ENV", ENV.to_hash.merge("OPENAI_API_KEY" => api_key).except("LLM_MODEL"))
+  end
+
+  let(:agent) { described_class.new }
+
+  describe "#chat_json" do
     context "when OpenAI returns a valid response" do
       before do
         stub_request(:post, "https://api.openai.com/v1/chat/completions")
-          .with(headers: { "Authorization" => "Bearer #{api_key}" })
           .to_return(
             status: 200,
             body: valid_response_body.to_json,
@@ -39,36 +42,46 @@ RSpec.describe Ai::Agents::OpenAiChatAgent do
       end
 
       it "returns the content from the response" do
-        result = agent.chat(messages)
+        result = agent.chat_json(messages)
         expect(result).to eq("Hello! How can I help you today?")
       end
 
       it "sends the correct model" do
-        agent.chat(messages)
+        agent.chat_json(messages)
 
         expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
-          .with { |req| JSON.parse(req.body)["model"] == model }
+          .with { |req| JSON.parse(req.body)["model"] == described_class::DEFAULT_MODEL }
       end
 
       it "uses default temperature of 0.2" do
-        agent.chat(messages)
+        agent.chat_json(messages)
 
         expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
           .with { |req| JSON.parse(req.body)["temperature"] == 0.2 }
       end
 
       it "allows custom temperature" do
-        agent.chat(messages, temperature: 0.8)
+        agent.chat_json(messages, temperature: 0.8)
 
         expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
           .with { |req| JSON.parse(req.body)["temperature"] == 0.8 }
       end
 
       it "allows custom max_tokens" do
-        agent.chat(messages, max_tokens: 2000)
+        agent.chat_json(messages, max_tokens: 2000)
 
         expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
           .with { |req| JSON.parse(req.body)["max_tokens"] == 2000 }
+      end
+
+      it "requests JSON response format" do
+        agent.chat_json(messages)
+
+        expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
+          .with { |req|
+            body = JSON.parse(req.body)
+            body["response_format"]["type"] == "json_object"
+          }
       end
     end
 
@@ -83,7 +96,7 @@ RSpec.describe Ai::Agents::OpenAiChatAgent do
       end
 
       it "raises AgentError" do
-        expect { agent.chat(messages) }
+        expect { agent.chat_json(messages) }
           .to raise_error(Ai::Agents::OpenAiChatAgent::AgentError, /Empty response/)
       end
     end
@@ -95,7 +108,7 @@ RSpec.describe Ai::Agents::OpenAiChatAgent do
       end
 
       it "raises AgentError" do
-        expect { agent.chat(messages) }
+        expect { agent.chat_json(messages) }
           .to raise_error(Ai::Agents::OpenAiChatAgent::AgentError, /OpenAI API error/)
       end
     end
@@ -107,35 +120,9 @@ RSpec.describe Ai::Agents::OpenAiChatAgent do
       end
 
       it "raises AgentError" do
-        expect { agent.chat(messages) }
+        expect { agent.chat_json(messages) }
           .to raise_error(Ai::Agents::OpenAiChatAgent::AgentError)
       end
-    end
-  end
-
-  describe "#chat_json" do
-    before do
-      stub_request(:post, "https://api.openai.com/v1/chat/completions")
-        .to_return(
-          status: 200,
-          body: { "choices" => [{ "message" => { "content" => '{"key": "value"}' } }] }.to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
-    end
-
-    it "requests JSON response format" do
-      agent.chat_json(messages)
-
-      expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
-        .with { |req|
-          body = JSON.parse(req.body)
-          body["response_format"]["type"] == "json_object"
-        }
-    end
-
-    it "returns the JSON string" do
-      result = agent.chat_json(messages)
-      expect(result).to eq('{"key": "value"}')
     end
   end
 

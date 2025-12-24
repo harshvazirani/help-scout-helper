@@ -1,14 +1,11 @@
-# frozen_string_literal: true
-
 namespace :classify do
   desc "Test conversation classification with a real OpenAI API key"
-  task :test, [:api_key] => :environment do |_t, args|
-    api_key = args[:api_key] || ENV["OPENAI_API_KEY"]
+  task test: :environment do
+    api_key = ENV["OPENAI_API_KEY"]
 
     if api_key.nil? || api_key.empty?
       puts "ERROR: Please provide an OpenAI API key"
-      puts "Usage: bundle exec rake classify:test[your-api-key]"
-      puts "   Or: OPENAI_API_KEY=your-key bundle exec rake classify:test"
+      puts "Usage: OPENAI_API_KEY=your-key bundle exec rake classify:test"
       exit 1
     end
 
@@ -27,7 +24,7 @@ namespace :classify do
 
     # Classify
     puts "\n🤖 Calling OpenAI API..."
-    classifier = HelpScout::ConversationClassifier.new(api_key: api_key)
+    classifier = HelpScout::ConversationClassifier.new
 
     start_time = Time.now
     result = classifier.classify(conversation)
@@ -48,13 +45,18 @@ namespace :classify do
   end
 
   desc "Test classification with fallback (won't raise errors)"
-  task :test_safe, [:api_key] => :environment do |_t, args|
-    api_key = args[:api_key] || ENV["OPENAI_API_KEY"]
+  task test_safe: :environment do
+    api_key = ENV["OPENAI_API_KEY"]
+
+    if api_key.nil? || api_key.empty?
+      puts "ERROR: Please provide an OpenAI API key via OPENAI_API_KEY env var"
+      exit 1
+    end
 
     fixture_path = Rails.root.join("spec/fixtures/conversations/sample_conversation.json")
     conversation = JSON.parse(File.read(fixture_path))
 
-    classifier = HelpScout::ConversationClassifier.new(api_key: api_key)
+    classifier = HelpScout::ConversationClassifier.new
     result = classifier.classify_with_fallback(conversation)
 
     puts "Priority: #{result[:priority_tag]}"

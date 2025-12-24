@@ -12,9 +12,8 @@ module HelpScout
     # Response parsing
     REQUIRED_RESPONSE_KEYS = %w[priority_tag enhancer_tags].freeze
 
-    def initialize(agent: nil, api_key: nil, model: nil)
-      @agent = agent || build_default_agent(api_key: api_key, model: model)
-      @tag_constants = HelpScout::TagConstants
+    def initialize
+      @agent = Ai::Agents::OpenAiChatAgent.new
     end
 
     # Classify a Help Scout conversation
@@ -23,7 +22,25 @@ module HelpScout
     # @return [Hash] Classification result with :priority_tag, :enhancer_tags, :confidence, :notes
     # @raise [ClassificationError] on LLM failures
     def classify(conversation)
-      raw_response = call_llm(conversation)
+      system_prompt = format(ClassificationPrompt::SYSTEM_TEMPLATE,
+                             priority_tags: TagConstants.formatted_priority_tags,
+                             enhancer_tags: TagConstants.formatted_enhancer_tags)
+
+      threads = extract_threads(conversation)
+
+      user_prompt = format(ClassificationPrompt::USER_TEMPLATE,
+             subject: fetch_value(conversation, :subject),
+             status: fetch_value(conversation, :status),
+             channel: fetch_value(conversation, :type, "email"),
+             current_tags: format_current_tags(fetch_value(conversation, :tags)),
+             threads: format_threads(threads, fetch_value(conversation, :type, "email")))
+
+      messages = [
+        { role: "system", content: system_prompt },
+        { role: "user", content: user_prompt }
+      ]
+
+      raw_response = @agent.chat_json(messages)
       parse_response(raw_response)
     rescue Ai::Agents::OpenAiChatAgent::AgentError => e
       raise ClassificationError, e.message
@@ -37,13 +54,8 @@ module HelpScout
       classify(conversation)
     rescue ClassificationError, ParseError => e
       Rails.logger.warn("[ConversationClassifier] Classification failed, using fallback: #{e.message}")
-      fallback_response
-    end
-
-    # Returns a safe fallback response
-    def fallback_response
       {
-        priority_tag: @tag_constants::DEFAULT_PRIORITY_TAG,
+        priority_tag: HelpScout::TagConstants::DEFAULT_PRIORITY_TAG,
         enhancer_tags: [],
         confidence: 0.0,
         notes: "Fallback: classification could not be completed"
@@ -51,50 +63,6 @@ module HelpScout
     end
 
     private
-
-    # =========================================================================
-    # LLM Interaction
-    # =========================================================================
-
-    def call_llm(conversation)
-      messages = [
-        { role: "system", content: build_system_prompt },
-        { role: "user", content: build_user_prompt(conversation) }
-      ]
-
-      @agent.chat_json(messages)
-    end
-
-    def build_default_agent(api_key:, model:)
-      options = {}
-      options[:api_key] = api_key if api_key
-      options[:model] = model if model
-
-      Ai::Agents::OpenAiChatAgent.new(**options)
-    end
-
-    # =========================================================================
-    # Prompt Building (delegates to ClassificationPrompt)
-    # =========================================================================
-
-    def build_system_prompt
-      ClassificationPrompt.system_prompt(
-        priority_tags: @tag_constants.formatted_priority_tags,
-        enhancer_tags: @tag_constants.formatted_enhancer_tags
-      )
-    end
-
-    def build_user_prompt(conversation)
-      threads = extract_threads(conversation)
-
-      ClassificationPrompt.user_prompt(
-        subject: fetch_value(conversation, :subject),
-        status: fetch_value(conversation, :status),
-        channel: fetch_value(conversation, :type, "email"),
-        current_tags: format_current_tags(fetch_value(conversation, :tags)),
-        threads: format_threads(threads, fetch_value(conversation, :type, "email"))
-      )
-    end
 
     # =========================================================================
     # Conversation Data Extraction
@@ -182,12 +150,13 @@ module HelpScout
       parsed = JSON.parse(cleaned)
 
       validate_response_structure(parsed)
-
+      confidence = parsed["confidence"]&.to_f&.clamp(0.0, 1.0) || 0.0
+      sanitized_notes = parsed["notes"]&.to_s&.strip&.slice(0, 500)
       {
         priority_tag: validate_priority_tag(parsed["priority_tag"]),
         enhancer_tags: validate_enhancer_tags(parsed["enhancer_tags"]),
-        confidence: validate_confidence(parsed["confidence"]),
-        notes: sanitize_notes(parsed["notes"])
+        confidence: confidence,
+        notes: sanitized_notes
       }
     rescue JSON::ParserError => e
       raise ParseError, "Invalid JSON: #{e.message}"
@@ -210,11 +179,11 @@ module HelpScout
     def validate_priority_tag(tag)
       raise ParseError, "priority_tag cannot be empty" if tag.nil? || tag.to_s.strip.empty?
 
-      canonical = @tag_constants.canonical_priority_tag(tag)
+      canonical = HelpScout::TagConstants.canonical_priority_tag(tag)
 
       if canonical.nil?
         Rails.logger.warn("[ConversationClassifier] Unknown priority tag: #{tag.inspect}, using default")
-        return @tag_constants::DEFAULT_PRIORITY_TAG
+        return HelpScout::TagConstants::DEFAULT_PRIORITY_TAG
       end
 
       canonical
@@ -229,9 +198,9 @@ module HelpScout
       tags.each do |tag|
         next if tag.nil? || tag.to_s.strip.empty?
 
-        canonical = @tag_constants.canonical_enhancer_tag(tag)
+        canonical = HelpScout::TagConstants.canonical_enhancer_tag(tag)
 
-        if canonical && !@tag_constants::DETERMINISTIC_ENHANCERS.include?(canonical)
+        if canonical && !HelpScout::TagConstants::DETERMINISTIC_ENHANCERS.include?(canonical)
           valid_tags << canonical
         elsif canonical.nil?
           invalid_tags << tag
@@ -243,18 +212,6 @@ module HelpScout
       end
 
       valid_tags.uniq
-    end
-
-    def validate_confidence(confidence)
-      return 0.0 if confidence.nil?
-
-      confidence.to_f.clamp(0.0, 1.0)
-    end
-
-    def sanitize_notes(notes)
-      return nil if notes.nil?
-
-      notes.to_s.strip.slice(0, 500)
     end
   end
 end

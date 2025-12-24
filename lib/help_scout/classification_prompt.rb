@@ -62,22 +62,6 @@ module HelpScout
 
       Based on the above conversation, provide your classification as JSON.
     PROMPT
-
-    class << self
-      def system_prompt(priority_tags:, enhancer_tags:)
-        format(SYSTEM_TEMPLATE, priority_tags: priority_tags, enhancer_tags: enhancer_tags)
-      end
-
-      def user_prompt(subject:, status:, channel:, current_tags:, threads:)
-        format(USER_TEMPLATE,
-          subject: subject,
-          status: status,
-          channel: channel,
-          current_tags: current_tags,
-          threads: threads
-        )
-      end
-    end
   end
 end
 

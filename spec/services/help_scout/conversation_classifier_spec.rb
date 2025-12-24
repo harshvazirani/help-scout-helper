@@ -4,7 +4,6 @@ require "rails_helper"
 
 RSpec.describe HelpScout::ConversationClassifier do
   let(:api_key) { "test-api-key" }
-  let(:classifier) { described_class.new(api_key: api_key) }
 
   let(:fixture_path) { Rails.root.join("spec/fixtures/conversations/sample_conversation.json") }
   let(:llm_fixtures) { JSON.parse(File.read(Rails.root.join("spec/fixtures/llm_responses.json"))) }
@@ -13,6 +12,12 @@ RSpec.describe HelpScout::ConversationClassifier do
   let(:conversation_string_keys) { JSON.parse(File.read(fixture_path)) }
 
   let(:valid_llm_response) { llm_fixtures["valid_classification"].to_json }
+
+  before do
+    stub_const("ENV", ENV.to_hash.merge("OPENAI_API_KEY" => api_key).except("LLM_MODEL"))
+  end
+
+  let(:classifier) { described_class.new }
 
   def stub_openai_response(content)
     stub_request(:post, "https://api.openai.com/v1/chat/completions")
@@ -201,20 +206,6 @@ RSpec.describe HelpScout::ConversationClassifier do
     end
   end
 
-  describe "#fallback_response" do
-    it "returns default priority tag" do
-      expect(classifier.fallback_response[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
-    end
-
-    it "returns empty enhancer tags" do
-      expect(classifier.fallback_response[:enhancer_tags]).to eq([])
-    end
-
-    it "returns zero confidence" do
-      expect(classifier.fallback_response[:confidence]).to eq(0.0)
-    end
-  end
-
   describe "prompt building" do
     before { stub_openai_response(valid_llm_response) }
 
@@ -248,20 +239,6 @@ RSpec.describe HelpScout::ConversationClassifier do
           system = body["messages"][0]["content"]
           HelpScout::TagConstants::PRIORITY_TAGS.all? { |tag| system.include?(tag) }
         }
-    end
-  end
-
-  describe "with custom agent" do
-    let(:mock_agent) { instance_double(Ai::Agents::OpenAiChatAgent) }
-    let(:classifier_with_agent) { described_class.new(agent: mock_agent) }
-
-    it "uses the provided agent" do
-      allow(mock_agent).to receive(:chat_json).and_return(valid_llm_response)
-
-      result = classifier_with_agent.classify(conversation_symbol_keys)
-
-      expect(result[:priority_tag]).to eq("priority 5 incorporation pre-sales")
-      expect(mock_agent).to have_received(:chat_json)
     end
   end
 end

@@ -172,6 +172,12 @@ RSpec.describe HelpScout::TagConstants do
     it "handles nil gracefully" do
       expect(described_class.normalize_tag(nil)).to eq("")
     end
+
+    it "removes unicode dashes so historical tag variants still match" do
+      tag_with_em_dash = "Priority 1 — Current / Impending Legal Crisis"
+
+      expect(described_class.normalize_tag(tag_with_em_dash)).to eq("priority 1 current / impending legal crisis")
+    end
   end
 
   describe ".priority_number" do
@@ -231,4 +237,3 @@ RSpec.describe HelpScout::TagConstants do
     end
   end
 end
-

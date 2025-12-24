@@ -140,9 +140,9 @@ Recommended workaround: call Get Conversation to find the new location.
 | RED | `priority enhancer customer worried` |
 | RED | `priority enhancer vip` |
 | RED | `priority enhancer attorney involved` |
-| ORANGE | `priority enhancer super quick` |
-| ORANGE | `priority enhancer accelerator on thread` |
-| ORANGE | `priority enhancer multiple emails` |
+| RED | `priority enhancer super quick` |
+| YELLOW | `priority enhancer accelerator on thread` |
+| YELLOW | `priority enhancer multiple emails` |
 | YELLOW | `priority enhancer canned response` |
 | YELLOW | `priority enhancer request info` |
 | YELLOW | `priority enhancer 1+ day old` |
@@ -150,7 +150,7 @@ Recommended workaround: call Get Conversation to find the new location.
 
 ### Sorting behavior (for humans)
 Support is sorted by:
-1) enhancer (red > orange > yellow > none), then
+1) enhancer (red > yellow > none), then
 2) priority number (1 is most urgent), then
 3) date (older first)
 

@@ -20,18 +20,17 @@ module HelpScout
     ].freeze
 
     # Enhancer tags (zero or more per conversation)
-    # Colors indicate severity: RED > ORANGE > YELLOW
+    # Colors indicate severity: RED > YELLOW
     ENHANCER_TAGS = [
       # RED - High severity
       "priority enhancer time sensitive",
       "priority enhancer customer worried",
       "priority enhancer vip",
       "priority enhancer attorney involved",
-      # ORANGE - Medium severity
       "priority enhancer super quick",
+      # YELLOW - Medium severity
       "priority enhancer accelerator on thread",
       "priority enhancer multiple emails",
-      # YELLOW - Lower severity
       "priority enhancer canned response",
       "priority enhancer request info",
       "priority enhancer 1+ day old"
@@ -84,9 +83,14 @@ module HelpScout
         canonical_priority_tag(tag) || canonical_enhancer_tag(tag)
       end
 
-      # Normalize tag for comparison (lowercase, strip whitespace)
+      # Normalize tag for comparison (lowercase, strip whitespace, remove unicode dashes)
       def normalize_tag(tag)
-        tag.to_s.downcase.strip
+        tag.to_s
+          .tr("—", " ") # guard against historical em/en dash variants
+          .tr("-", " ") # guard against historical em/en dash variants
+          .downcase
+          .gsub(/\s+/, " ")
+          .strip
       end
 
       # Extract priority number from a priority tag (e.g., "priority 1 ..." => 1)
