@@ -507,6 +507,6 @@ DEFAULT_PRIORITY_TAG = "priority 8 general"
 | `HELPSCOUT_APP_SECRET` | OAuth client secret |
 | `HELPSCOUT_WEBHOOK_SECRET` | Webhook signature verification |
 | `OPENAI_API_KEY` | LLM API key |
-| `LLM_MODEL` | e.g., gpt-4o-mini / gpt-4o |
+| `LLM_MODEL` | e.g., gpt-5.2 / gpt-4o |
 | `HELPSCOUT_TAGGER_ENABLED` | Kill switch |
 | `HELPSCOUT_TAGGER_DRY_RUN` | Compute diff but do not write tags |

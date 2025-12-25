@@ -67,11 +67,11 @@ RSpec.describe Ai::Agents::OpenAiChatAgent do
           .with { |req| JSON.parse(req.body)["temperature"] == 0.8 }
       end
 
-      it "allows custom max_tokens" do
-        agent.chat_json(messages, max_tokens: 2000)
+      it "allows custom max_completion_tokens" do
+        agent.chat_json(messages, max_completion_tokens: 2000)
 
         expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
-          .with { |req| JSON.parse(req.body)["max_tokens"] == 2000 }
+          .with { |req| JSON.parse(req.body)["max_completion_tokens"] == 2000 }
       end
 
       it "requests JSON response format" do
@@ -127,16 +127,16 @@ RSpec.describe Ai::Agents::OpenAiChatAgent do
   end
 
   describe "default configuration" do
-    it "has default model of gpt-4o-mini" do
-      expect(described_class::DEFAULT_MODEL).to eq("gpt-4o-mini")
+    it "has default model of gpt-5.2" do
+      expect(described_class::DEFAULT_MODEL).to eq("gpt-5.2")
     end
 
     it "has default temperature of 0.2" do
       expect(described_class::DEFAULT_TEMPERATURE).to eq(0.2)
     end
 
-    it "has default max_tokens of 1000" do
-      expect(described_class::DEFAULT_MAX_TOKENS).to eq(1000)
+    it "has default max_completion_tokens of 1000" do
+      expect(described_class::DEFAULT_MAX_COMPLETION_TOKENS).to eq(1000)
     end
 
     it "has default timeout of 120 seconds" do

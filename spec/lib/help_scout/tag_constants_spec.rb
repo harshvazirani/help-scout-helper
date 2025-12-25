@@ -194,11 +194,11 @@ RSpec.describe HelpScout::TagConstants do
   end
 
   describe ".formatted_priority_tags" do
-    it "returns numbered list of priority tags" do
+    it "returns numbered list of priority tags with descriptions" do
       result = described_class.formatted_priority_tags
 
-      expect(result).to include("1. priority 1 current / impending legal crisis")
-      expect(result).to include("12. priority 12 least urgent")
+      expect(result).to include("1. **priority 1 current / impending legal crisis**: Active legal emergency")
+      expect(result).to include("12. **priority 12 least urgent**: Lowest priority")
     end
 
     it "includes all 12 priority tags" do
@@ -210,11 +210,13 @@ RSpec.describe HelpScout::TagConstants do
   end
 
   describe ".formatted_enhancer_tags" do
-    it "returns bullet list of enhancer tags" do
+    it "returns formatted list with descriptions and severity grouping" do
       result = described_class.formatted_enhancer_tags
 
-      expect(result).to include("- priority enhancer time sensitive")
-      expect(result).to include("- priority enhancer vip")
+      expect(result).to include("**RED enhancers (high severity):**")
+      expect(result).to include("**YELLOW enhancers (medium severity):**")
+      expect(result).to include("- `priority enhancer time sensitive`:")
+      expect(result).to include("- `priority enhancer vip`:")
     end
 
     it "excludes deterministic enhancers" do
@@ -224,12 +226,12 @@ RSpec.describe HelpScout::TagConstants do
       expect(result).not_to include("priority enhancer multiple emails")
     end
 
-    it "includes non-deterministic enhancers" do
+    it "includes non-deterministic enhancers with severity headers" do
       result = described_class.formatted_enhancer_tags
       lines = result.split("\n")
 
-      # 10 total enhancers - 2 deterministic = 8
-      expect(lines.size).to eq(8)
+      # 10 total enhancers - 2 deterministic = 8 tags + 2 severity headers = 10 lines
+      expect(lines.size).to eq(10)
     end
   end
 end

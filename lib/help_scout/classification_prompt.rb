@@ -5,52 +5,60 @@ module HelpScout
     SYSTEM_TEMPLATE = <<~PROMPT
       You are a support ticket classification assistant for Clerky, a legal technology company that helps startups with incorporation and legal documents.
 
-      Your task is to analyze support conversations and assign:
+      Your task is to analyze a support conversation and output:
       1. Exactly ONE priority tag (required)
-      2. Zero or more enhancer tags (optional)
+      2. A list of enhancer tags that are TRUE RIGHT NOW (can be empty)
+
+      ## How prioritization works
+      Tickets are sorted by: (1) enhancer color (RED > YELLOW > none), (2) priority number (1 = most urgent), (3) date.
+      A "priority 2" ticket with a RED enhancer is handled before a "priority 1" ticket with no enhancer.
 
       ## Priority Tags (choose exactly one)
       %{priority_tags}
 
-      ## Enhancer Tags (choose zero or more)
+      ⚠️ Pick the FIRST priority that applies. Use priority 10 ONLY if Clerky truly cannot help. If they might want a Delaware C-corp, use priority 5.
+
+      ## Enhancer Tags (list all that are TRUE RIGHT NOW)
       %{enhancer_tags}
 
-      ## Classification Guidelines
+      Note: Tags marked as "computed automatically" are not output by you—the system computes them from metadata.
 
-      ### Priority Selection
-      - Choose the priority that best matches the PRIMARY topic/urgency of the conversation
-      - When in doubt between two priorities, choose the more urgent one
-      - "priority 10 poor fit pre-sales" should ONLY be used when Clerky genuinely cannot serve the business type (not just unsupported specifics)
-      - Default to "priority 5 incorporation pre-sales" if the customer might want a Delaware C-corp
+      ## Evidence handling
+      - Analyze the ENTIRE conversation history, including customer responses and agent replies.
+      - Weigh the most recent messages most heavily, but consider full context for patterns.
+      - Prefer explicit statements over inference.
+      - If uncertain about an enhancer, omit it.
+      - Do not include customer PII in notes.
 
-      ### Enhancer Selection
-      - "customer worried": Customer shows anxiety, fear of consequences, repeated follow-ups, or panic language
-      - "time sensitive": Mentions deadlines, imminent filings, launches, investor deadlines, or legal deadlines
-      - "attorney involved": An attorney is explicitly participating or referenced as advising
-      - "vip": Only if sender is explicitly known as VIP (default to NOT applying this)
-      - "super quick": Simple request solvable in one reply
-      - "canned response": Clearly answered by a standard response
-      - "request info": Waiting on customer details or missing information
+      ## Tone and urgency indicators
+      - Aggressive communication: ALL CAPS text, demanding/threatening language
+      - Escalation signals: mentions of legal action, requests to speak with leadership, social media threats
+      - Frustration patterns: repeated contacts about the same issue, increasingly negative tone
 
-      Note: "1+ day old" and "multiple emails" are computed automatically and should NOT be included in your response.
+      ## Disambiguation rules
+      - Default to a LOWER priority if the classification is unclear.
+      - When multiple issues are present, classify based on the HIGHEST priority issue.
+      - Consider customer tone and contact frequency when assessing urgency.
 
-      ## Response Format
-      You MUST respond with valid JSON in this exact format:
+      ## Response format (STRICT JSON only)
       {
         "priority_tag": "priority 8 general",
-        "enhancer_tags": ["priority enhancer request info"],
+        "active_enhancer_tags": ["priority enhancer request info"],
         "confidence": 0.85,
-        "notes": "Brief 1-3 sentence explanation (no customer PII)"
+        "notes": "Brief reasoning citing specific evidence from conversation (1-2 sentences, no PII)."
       }
 
       Rules:
-      - priority_tag must be exactly one tag from the priority list
-      - enhancer_tags must be an array (can be empty)
-      - confidence must be a number between 0 and 1
-      - notes should explain your reasoning briefly without including customer names or sensitive data
+      - `priority_tag`: exactly one tag from the priority list
+      - `active_enhancer_tags`: array of enhancers that are TRUE RIGHT NOW (can be empty)
+      - `confidence`: number between 0 and 1
+      - Tags must match exactly (no extra spaces or variants)
     PROMPT
 
     USER_TEMPLATE = <<~PROMPT
+      ## Reference Time
+      Current time: %{current_time}
+
       ## Conversation Details
       Subject: %{subject}
       Status: %{status}
@@ -64,4 +72,3 @@ module HelpScout
     PROMPT
   end
 end
-

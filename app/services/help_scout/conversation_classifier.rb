@@ -7,19 +7,22 @@ module HelpScout
 
     MAX_THREAD_CONTENT_LENGTH = 8000
     MAX_THREADS_TO_INCLUDE = 20
-    REQUIRED_RESPONSE_KEYS = %w[priority_tag enhancer_tags].freeze
+    REQUIRED_RESPONSE_KEYS = %w[priority_tag active_enhancer_tags].freeze
 
     # @param conversation [Hash] Help Scout conversation data (supports string/symbol keys)
-    # @return [Hash] Classification result with :priority_tag, :enhancer_tags, :confidence, :notes
+    # @param current_time [Time] Reference time for evaluating deadlines (defaults to Time.current)
+    # @return [Hash] Classification result with :priority_tag, :enhancer_tags_to_add, :enhancer_tags_to_remove, :confidence, :notes
     # Fallback to default classification on LLM failures
-    def classify(conversation)
+    def classify(conversation, current_time: Time.current)
       system_prompt = format(ClassificationPrompt::SYSTEM_TEMPLATE,
                              priority_tags: TagConstants.formatted_priority_tags,
                              enhancer_tags: TagConstants.formatted_enhancer_tags)
 
       threads = extract_threads(conversation)
+      current_tags = extract_current_enhancer_tags(fetch_value(conversation, :tags))
 
       user_prompt = format(ClassificationPrompt::USER_TEMPLATE,
+             current_time: current_time.utc.strftime("%Y-%m-%d %H:%M UTC (%A)"),
              subject: fetch_value(conversation, :subject),
              status: fetch_value(conversation, :status),
              channel: fetch_value(conversation, :type, "email"),
@@ -32,12 +35,13 @@ module HelpScout
       ]
 
       raw_response = Ai::Agents::OpenAiChatAgent.new.chat_json(messages)
-      parse_response(raw_response)
+      parse_response(raw_response, current_tags)
     rescue Ai::Agents::OpenAiChatAgent::AgentError, ParseError => e
       Rails.logger.warn("[ConversationClassifier] Classification failed, using fallback: #{e.message}")
       {
         priority_tag: HelpScout::TagConstants::DEFAULT_PRIORITY_TAG,
-        enhancer_tags: [],
+        enhancer_tags_to_add: [],
+        enhancer_tags_to_remove: [],
         confidence: 0.0,
         notes: "Fallback: classification could not be completed"
       }
@@ -55,6 +59,18 @@ module HelpScout
       tags.map do |tag|
         tag.is_a?(Hash) ? (tag[:tag] || tag["tag"] || tag.to_s) : tag.to_s
       end.join(", ")
+    end
+
+    # Extract current enhancer tags from conversation tags (for diff computation)
+    def extract_current_enhancer_tags(tags)
+      return [] if tags.nil? || tags.empty?
+
+      tags.filter_map do |tag|
+        tag_name = tag.is_a?(Hash) ? (tag[:tag] || tag["tag"]) : tag.to_s
+        canonical = HelpScout::TagConstants.canonical_enhancer_tag(tag_name)
+        # Only include non-deterministic enhancers (we manage those separately)
+        canonical unless canonical.nil? || HelpScout::TagConstants::DETERMINISTIC_ENHANCERS.include?(canonical)
+      end.uniq
     end
 
     def extract_threads(conversation)
@@ -126,16 +142,25 @@ module HelpScout
     # Response Parsing
     # =========================================================================
 
-    def parse_response(raw_response)
+    def parse_response(raw_response, current_enhancer_tags)
       cleaned = clean_response(raw_response)
       parsed = JSON.parse(cleaned)
 
       validate_response_structure(parsed)
+
+      priority_tag = validate_priority_tag(parsed["priority_tag"])
+      active_enhancers = validate_enhancer_tags(parsed["active_enhancer_tags"])
       confidence = parsed["confidence"]&.to_f&.clamp(0.0, 1.0) || 0.0
       sanitized_notes = parsed["notes"]&.to_s&.strip&.slice(0, 500)
+
+      # Compute diff: Ruby handles this reliably (LLMs are bad at diffing)
+      tags_to_add = active_enhancers - current_enhancer_tags
+      tags_to_remove = current_enhancer_tags - active_enhancers
+
       {
-        priority_tag: validate_priority_tag(parsed["priority_tag"]),
-        enhancer_tags: validate_enhancer_tags(parsed["enhancer_tags"]),
+        priority_tag: priority_tag,
+        enhancer_tags_to_add: tags_to_add,
+        enhancer_tags_to_remove: tags_to_remove,
         confidence: confidence,
         notes: sanitized_notes
       }
@@ -171,7 +196,7 @@ module HelpScout
     end
 
     def validate_enhancer_tags(tags)
-      raise ParseError, "enhancer_tags must be an array" unless tags.is_a?(Array)
+      raise ParseError, "active_enhancer_tags must be an array" unless tags.is_a?(Array)
 
       valid_tags = []
       invalid_tags = []

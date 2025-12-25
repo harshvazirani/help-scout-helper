@@ -77,7 +77,7 @@ No Help Scout account yet — using hardcoded conversation data.
   HELPSCOUT_APP_SECRET=
   HELPSCOUT_WEBHOOK_SECRET=
   OPENAI_API_KEY=
-  LLM_MODEL=gpt-4o-mini
+  LLM_MODEL=gpt-5.2
   HELPSCOUT_TAGGER_ENABLED=true
   HELPSCOUT_TAGGER_DRY_RUN=true
   ```
