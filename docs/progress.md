@@ -32,7 +32,7 @@
 - [x] Create `app/services/help_scout/conversation_classifier.rb`
   - Builds prompts, calls the OpenAI agent, and parses responses end-to-end
   - Applies strict tag allowlists + deterministic enhancer filtering
-  - Provides `#classify_with_fallback` for safe defaults
+  - Returns safe defaults on LLM/API errors (no exceptions raised)
 - [x] Create `lib/help_scout/classification_prompt.rb`
   - Encapsulates the system + user prompt templates with tag definitions and guidance
 - [x] Create `lib/help_scout/tag_constants.rb`

@@ -243,7 +243,7 @@ Require strict JSON:
 
 **Current implementation (Day 1):**
 - `Ai::Agents::OpenAiChatAgent` wraps the OpenAI SDK with json_object responses, sane defaults, and explicit error handling.
-- `HelpScout::ConversationClassifier` builds prompts (via `HelpScout::ClassificationPrompt`), calls the agent, validates tags against `HelpScout::TagConstants`, and exposes both strict and fallback classification entry points.
+- `HelpScout::ConversationClassifier` builds prompts (via `HelpScout::ClassificationPrompt`), calls the agent, validates tags against `HelpScout::TagConstants`, and automatically returns safe fallback defaults on any LLM or parse errors.
 - Deterministic enhancers are filtered so the LLM never writes them directly; future jobs will re-apply them using conversation metadata.
 
 ---

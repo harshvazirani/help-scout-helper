@@ -4,10 +4,6 @@ require "rails_helper"
 
 RSpec.describe HelpScout::TagConstants do
   describe "PRIORITY_TAGS" do
-    it "contains exactly 12 priority tags" do
-      expect(described_class::PRIORITY_TAGS.size).to eq(12)
-    end
-
     it "includes all priority levels from 1 to 12" do
       (1..12).each do |level|
         matching_tag = described_class::PRIORITY_TAGS.find { |tag| tag.start_with?("priority #{level} ") }

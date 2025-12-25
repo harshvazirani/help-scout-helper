@@ -120,27 +120,36 @@ RSpec.describe HelpScout::ConversationClassifier do
     context "with missing required fields" do
       before { stub_openai_response(llm_fixtures["missing_enhancer_tags"].to_json) }
 
-      it "raises ParseError" do
-        expect { classifier.classify(conversation_symbol_keys) }
-          .to raise_error(HelpScout::ConversationClassifier::ParseError, /Missing required keys/)
+      it "returns fallback response" do
+        result = classifier.classify(conversation_symbol_keys)
+
+        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
+        expect(result[:enhancer_tags]).to eq([])
+        expect(result[:confidence]).to eq(0.0)
       end
     end
 
     context "with empty priority tag" do
       before { stub_openai_response(llm_fixtures["empty_priority_tag"].to_json) }
 
-      it "raises ParseError" do
-        expect { classifier.classify(conversation_symbol_keys) }
-          .to raise_error(HelpScout::ConversationClassifier::ParseError, /priority_tag cannot be empty/)
+      it "returns fallback response" do
+        result = classifier.classify(conversation_symbol_keys)
+
+        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
+        expect(result[:enhancer_tags]).to eq([])
+        expect(result[:confidence]).to eq(0.0)
       end
     end
 
     context "with invalid JSON response" do
       before { stub_openai_response("not valid json {") }
 
-      it "raises ParseError" do
-        expect { classifier.classify(conversation_symbol_keys) }
-          .to raise_error(HelpScout::ConversationClassifier::ParseError, /Invalid JSON/)
+      it "returns fallback response" do
+        result = classifier.classify(conversation_symbol_keys)
+
+        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
+        expect(result[:enhancer_tags]).to eq([])
+        expect(result[:confidence]).to eq(0.0)
       end
     end
 
@@ -150,9 +159,12 @@ RSpec.describe HelpScout::ConversationClassifier do
           .to_return(status: 500, body: "Internal Server Error")
       end
 
-      it "raises ClassificationError" do
-        expect { classifier.classify(conversation_symbol_keys) }
-          .to raise_error(HelpScout::ConversationClassifier::ClassificationError)
+      it "returns fallback response" do
+        result = classifier.classify(conversation_symbol_keys)
+
+        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
+        expect(result[:enhancer_tags]).to eq([])
+        expect(result[:confidence]).to eq(0.0)
       end
     end
 
@@ -162,46 +174,12 @@ RSpec.describe HelpScout::ConversationClassifier do
           .to_timeout
       end
 
-      it "raises ClassificationError" do
-        expect { classifier.classify(conversation_symbol_keys) }
-          .to raise_error(HelpScout::ConversationClassifier::ClassificationError)
-      end
-    end
-  end
-
-  describe "#classify_with_fallback" do
-    context "with valid response" do
-      before { stub_openai_response(valid_llm_response) }
-
-      it "returns classification result" do
-        result = classifier.classify_with_fallback(conversation_symbol_keys)
-
-        expect(result[:priority_tag]).to eq("priority 5 incorporation pre-sales")
-      end
-    end
-
-    context "with LLM error" do
-      before do
-        stub_request(:post, "https://api.openai.com/v1/chat/completions")
-          .to_return(status: 500, body: "Error")
-      end
-
       it "returns fallback response" do
-        result = classifier.classify_with_fallback(conversation_symbol_keys)
+        result = classifier.classify(conversation_symbol_keys)
 
         expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
         expect(result[:enhancer_tags]).to eq([])
         expect(result[:confidence]).to eq(0.0)
-      end
-    end
-
-    context "with parse error" do
-      before { stub_openai_response("invalid json") }
-
-      it "returns fallback response" do
-        result = classifier.classify_with_fallback(conversation_symbol_keys)
-
-        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
       end
     end
   end

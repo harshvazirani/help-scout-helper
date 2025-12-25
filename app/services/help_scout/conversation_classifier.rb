@@ -5,22 +5,13 @@ module HelpScout
     class ClassificationError < StandardError; end
     class ParseError < StandardError; end
 
-    # Thread formatting limits
     MAX_THREAD_CONTENT_LENGTH = 8000
     MAX_THREADS_TO_INCLUDE = 20
-
-    # Response parsing
     REQUIRED_RESPONSE_KEYS = %w[priority_tag enhancer_tags].freeze
 
-    def initialize
-      @agent = Ai::Agents::OpenAiChatAgent.new
-    end
-
-    # Classify a Help Scout conversation
-    #
     # @param conversation [Hash] Help Scout conversation data (supports string/symbol keys)
     # @return [Hash] Classification result with :priority_tag, :enhancer_tags, :confidence, :notes
-    # @raise [ClassificationError] on LLM failures
+    # Fallback to default classification on LLM failures
     def classify(conversation)
       system_prompt = format(ClassificationPrompt::SYSTEM_TEMPLATE,
                              priority_tags: TagConstants.formatted_priority_tags,
@@ -40,19 +31,9 @@ module HelpScout
         { role: "user", content: user_prompt }
       ]
 
-      raw_response = @agent.chat_json(messages)
+      raw_response = Ai::Agents::OpenAiChatAgent.new.chat_json(messages)
       parse_response(raw_response)
-    rescue Ai::Agents::OpenAiChatAgent::AgentError => e
-      raise ClassificationError, e.message
-    end
-
-    # Classify with safe fallback on any error
-    #
-    # @param conversation [Hash] Help Scout conversation data
-    # @return [Hash] Classification result or fallback
-    def classify_with_fallback(conversation)
-      classify(conversation)
-    rescue ClassificationError, ParseError => e
+    rescue Ai::Agents::OpenAiChatAgent::AgentError, ParseError => e
       Rails.logger.warn("[ConversationClassifier] Classification failed, using fallback: #{e.message}")
       {
         priority_tag: HelpScout::TagConstants::DEFAULT_PRIORITY_TAG,

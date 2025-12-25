@@ -42,16 +42,6 @@ module Ai
           }
         )
 
-        extract_content(response)
-      rescue Faraday::Error, OpenAI::Error => e
-        raise AgentError, "OpenAI API error: #{e.message}"
-      rescue => e
-        raise AgentError, "Unexpected error: #{e.message}"
-      end
-
-      private
-
-      def extract_content(response)
         content = response.dig("choices", 0, "message", "content")
 
         if content.nil? || content.empty?
@@ -59,6 +49,10 @@ module Ai
         end
 
         content
+      rescue Faraday::Error, OpenAI::Error => e
+        raise AgentError, "OpenAI API error: #{e.message}"
+      rescue => e
+        raise AgentError, "Unexpected error: #{e.message}"
       end
     end
   end
