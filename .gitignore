@@ -72,3 +72,5 @@ docker-compose.override.yml
 ehthumbs.db
 Thumbs.db
 
+docs/implementation_plan.md
+docs/progress.md
