@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "error"
+require_relative "../../../lib/help_scout/error"
 
 module HelpScout
   # Responsibilities:
@@ -11,6 +11,9 @@ module HelpScout
   class TokenManager
     TOKEN_URL = "https://api.helpscout.net/v2/oauth2/token"
     EXPIRY_BUFFER = 5.minutes  # Refresh before actual expiry
+    OPEN_TIMEOUT = 10
+    READ_TIMEOUT = 30
+    DEFAULT_EXPIRY = 172_800 # Help Scout tokens expire in ~2 days (172800 seconds)
 
     def initialize
       @client_id = ENV["HELPSCOUT_APP_ID"]
@@ -65,10 +68,9 @@ module HelpScout
 
     def handle_token_response(response)
       if response.status == 200
-        data = JSON.parse(response.body)
-        @access_token = data["access_token"]
-        # Help Scout tokens expire in ~2 days (172800 seconds)
-        expires_in = data["expires_in"] || 172_800
+        data = JSON.parse(response.body, symbolize_names: true)
+        @access_token = data[:access_token]
+        expires_in = data[:expires_in] || DEFAULT_EXPIRY
         @token_expires_at = Time.current + expires_in.seconds - EXPIRY_BUFFER
         message = "Access token obtained, expires in #{expires_in}s"
         Rails.logger.info("[HelpScout::TokenManager] #{message}")
@@ -85,8 +87,8 @@ module HelpScout
     def connection
       @connection ||= Faraday.new(url: TOKEN_URL) do |conn|
         conn.request :url_encoded
-        conn.options.open_timeout = 10
-        conn.options.read_timeout = 30
+        conn.options.open_timeout = OPEN_TIMEOUT
+        conn.options.read_timeout = READ_TIMEOUT
         conn.adapter Faraday.default_adapter
       end
     end

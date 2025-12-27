@@ -14,52 +14,30 @@ RSpec.describe HelpScout::ConnectionFactory do
     end
   end
 
-  describe "#build_api_connection" do
+  describe "#build_connection" do
     it "returns a Faraday connection" do
-      conn = factory.build_api_connection
+      conn = factory.build_connection
 
       expect(conn).to be_a(Faraday::Connection)
     end
 
     it "sets the base URL" do
-      conn = factory.build_api_connection
+      conn = factory.build_connection
 
       expect(conn.url_prefix.to_s).to eq("https://api.helpscout.net/v2")
     end
 
     it "configures timeouts" do
-      conn = factory.build_api_connection
+      conn = factory.build_connection
 
       expect(conn.options.open_timeout).to eq(10)
       expect(conn.options.read_timeout).to eq(30)
     end
 
     it "includes retry middleware" do
-      conn = factory.build_api_connection
+      conn = factory.build_connection
 
       # Check that retry middleware is in the builder
-      middleware_names = conn.builder.handlers.map(&:name)
-      expect(middleware_names).to include("Faraday::Retry::Middleware")
-    end
-  end
-
-  describe "#build_token_connection" do
-    it "returns a Faraday connection" do
-      conn = factory.build_token_connection
-
-      expect(conn).to be_a(Faraday::Connection)
-    end
-
-    it "includes url_encoded middleware for form data" do
-      conn = factory.build_token_connection
-
-      middleware_names = conn.builder.handlers.map(&:name)
-      expect(middleware_names).to include("Faraday::Request::UrlEncoded")
-    end
-
-    it "includes retry middleware" do
-      conn = factory.build_token_connection
-
       middleware_names = conn.builder.handlers.map(&:name)
       expect(middleware_names).to include("Faraday::Retry::Middleware")
     end

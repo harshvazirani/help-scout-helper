@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require_relative "error"
+require_relative "../../../lib/help_scout/error"
 
 module HelpScout
   # Responsibilities:
-  # - Parsing JSON response bodies
+  # - Parsing JSON response bodies with symbolized keys
   # - Mapping HTTP status codes to error classes
   # - Extracting structured error details from Help Scout error responses
   # - Logging with safe context (no PII)
@@ -28,110 +28,94 @@ module HelpScout
     }.freeze
 
     # @param context [Hash] Additional context for logging (conversation_id, operation)
-    # @return [Hash] Parsed response body for success responses
+    # @return [Hash] Parsed response body with symbolized keys for success responses
     # @raise [HelpScout::Error] subclass for error responses
     def handle(response, context: {})
-      body = begin
-               response.body.present? ? JSON.parse(response.body) : {}
-             rescue JSON::ParserError => e
-               log_message(:warn, "Failed to parse response JSON: #{e.message}")
-               {}
-             end
-      log_ref = body&.dig("logRef")
+      body = parse_body(response.body)
+      log_ref = body.dig(:logRef)
 
-      return body || {} if [200, 201, 204].include?(response.status)
+      return body if [200, 201, 204].include?(response.status)
 
-      handle_error(response, body, log_ref, context)
+      mapping = ERROR_MAPPING[response.status]
+
+      # Handle rate limit errors specially (need to extract headers)
+      if mapping && mapping[:class] == :rate_limit
+        retry_after = response.headers["X-RateLimit-Retry-After"]&.to_i
+        remaining = response.headers["X-RateLimit-Remaining-Minute"]
+
+        context_str = context.empty? ? "" : " | #{context.map { |k, v| "#{k}=#{v}" }.join(", ")}"
+        Rails.logger.warn("[HelpScout::ResponseHandler] Rate limited. Retry after: #{retry_after}s, remaining: #{remaining}#{context_str}")
+
+        raise RateLimitError.new(
+          "Help Scout API rate limit exceeded",
+          retry_after: retry_after,
+          status_code: 429,
+          log_ref: log_ref
+        )
+      end
+
+      # Handle mapped errors
+      if mapping
+        error_message = build_error_message(body, mapping[:message])
+        log_level = mapping[:log_level] || :info
+        context_str = context.empty? ? "" : " | #{context.map { |k, v| "#{k}=#{v}" }.join(", ")}"
+        Rails.logger.public_send(log_level, "[HelpScout::ResponseHandler] #{error_message}#{context_str}")
+
+        error = mapping[:class].new(
+          "Help Scout: #{error_message}",
+          status_code: response.status,
+          log_ref: log_ref
+        )
+
+        capture_to_sentry(error, context) if mapping[:capture]
+        raise error
+      end
+
+      # Handle unmapped errors
+      if (500..599).include?(response.status)
+        error_message = "Server error: #{response.status}"
+        context_str = context.empty? ? "" : " | #{context.map { |k, v| "#{k}=#{v}" }.join(", ")}"
+        Rails.logger.error("[HelpScout::ResponseHandler] #{error_message}#{context_str}")
+
+        error = ServerError.new("Help Scout #{error_message}", status_code: response.status, log_ref: log_ref)
+        capture_to_sentry(error, context)
+        raise error
+      else
+        error_message = build_error_message(body, "HTTP #{response.status}")
+        context_str = context.empty? ? "" : " | #{context.map { |k, v| "#{k}=#{v}" }.join(", ")}"
+        Rails.logger.warn("[HelpScout::ResponseHandler] Unexpected status #{response.status}: #{error_message}#{context_str}")
+
+        raise Error.new("Help Scout API error: #{error_message}", status_code: response.status, log_ref: log_ref)
+      end
     end
 
     private
 
-    def handle_error(response, body, log_ref, context)
-      status = response.status
-      status_range = (500..599).include?(status) ? :server_error : nil
-      mapping = ERROR_MAPPING[status] || ERROR_MAPPING[status_range]
+    def parse_body(body)
+      return {} if body.blank?
 
-      if mapping
-        raise_mapped_error(mapping, body, log_ref, context, response)
-      else
-        raise_generic_error(status, body, log_ref, context)
-      end
-    end
-
-    def raise_mapped_error(mapping, body, log_ref, context, response)
-      # Special handling for rate limit errors
-      if mapping[:class] == :rate_limit
-        raise_rate_limit_error(response, log_ref, context)
-        return
-      end
-
-      error_message = build_error_message(body, mapping[:message])
-      log_message(mapping[:log_level] || :info, error_message, context)
-
-      error = mapping[:class].new(
-        "Help Scout: #{error_message}",
-        status_code: response.status,
-        log_ref: log_ref
-      )
-
-      capture_to_sentry(error, context) if mapping[:capture]
-      raise error
-    end
-
-    def raise_rate_limit_error(response, log_ref, context)
-      retry_after = response.headers["X-RateLimit-Retry-After"]&.to_i
-      remaining = response.headers["X-RateLimit-Remaining-Minute"]
-      log_message(:warn, "Rate limited. Retry after: #{retry_after}s, remaining: #{remaining}", context)
-
-      raise RateLimitError.new(
-        "Help Scout API rate limit exceeded",
-        retry_after: retry_after,
-        status_code: 429,
-        log_ref: log_ref
-      )
-    end
-
-    def raise_generic_error(status, body, log_ref, context)
-      if (500..599).include?(status)
-        error_message = "Server error: #{status}"
-        log_message(:error, error_message, context)
-        error = ServerError.new("Help Scout #{error_message}", status_code: status, log_ref: log_ref)
-        capture_to_sentry(error, context)
-        raise error
-      else
-        error_message = build_error_message(body, "HTTP #{status}")
-        log_message(:warn, "Unexpected status #{status}: #{error_message}", context)
-        raise Error.new("Help Scout API error: #{error_message}", status_code: status, log_ref: log_ref)
+      begin
+        JSON.parse(body, symbolize_names: true)
+      rescue JSON::ParserError => e
+        Rails.logger.warn("[HelpScout::ResponseHandler] Failed to parse response JSON: #{e.message}")
+        {}
       end
     end
 
     # Build detailed error message from Help Scout error response
     # Help Scout returns structured errors in _embedded.errors array
     def build_error_message(body, default_message)
-      return default_message unless body.is_a?(Hash)
-
-      # Try to extract structured error details
-      embedded_errors = body.dig("_embedded", "errors")
+      # Extract structured error details from _embedded.errors
+      embedded_errors = body.dig(:_embedded, :errors)
       if embedded_errors.is_a?(Array) && embedded_errors.any?
-        return embedded_errors.map { |err| format_embedded_error(err) }.join("; ")
+        return embedded_errors.map do |err|
+          [err[:path], err[:message], err[:rejectedValue] && "(value: #{err[:rejectedValue]})"]
+            .compact.join(" ")
+        end.join("; ")
       end
 
       # Fallback to simple message field
-      body["message"] || body["error"] || default_message
-    end
-
-    def format_embedded_error(err)
-      parts = []
-      parts << err["path"] if err["path"]
-      parts << err["message"] if err["message"]
-      parts << "(value: #{err['rejectedValue']})" if err["rejectedValue"]
-      parts.join(" ")
-    end
-
-    def log_message(level, message, context = {})
-      context = context.empty? ? "" : " | #{context.map { |k, v| "#{k}=#{v}" }.join(", ")}"
-      formatted = "[HelpScout::ResponseHandler] #{message}#{context}"
-      Rails.logger.public_send(level, formatted)
+      body[:message] || body[:error] || default_message
     end
 
     def capture_to_sentry(error, context)
@@ -145,4 +129,3 @@ module HelpScout
     end
   end
 end
-

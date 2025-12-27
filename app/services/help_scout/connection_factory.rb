@@ -6,7 +6,13 @@ module HelpScout
   # - Retry middleware configuration with exponential backoff
   # - Timeout configuration
   class ConnectionFactory
-    BASE_URL = "https://api.helpscout.net/v2"
+    BASE_URL = "https://api.helpscout.net/v2".freeze
+
+    RETRYABLE_EXCEPTIONS = [
+      Faraday::TimeoutError,
+      Faraday::ConnectionFailed,
+      Faraday::RetriableResponse
+    ].freeze
 
     # Note: 429 (rate limit) is intentionally NOT retried at the connection level.
     # RateLimitError surfaces immediately so callers can reschedule work appropriately
@@ -18,20 +24,9 @@ module HelpScout
     RETRY_INTERVAL = (ENV["RAILS_ENV"] == "test" ? 0.01 : 0.5)
     RETRY_STATUSES = [408, 502, 503, 504].freeze
 
-    # Build a connection for API requests (JSON, with auth header)
-    def build_api_connection
+    def build_connection(url_encoded: false)
       Faraday.new(url: BASE_URL) do |conn|
-        conn.options.open_timeout = OPEN_TIMEOUT
-        conn.options.read_timeout = READ_TIMEOUT
-        conn.request :retry, retry_options
-        conn.adapter Faraday.default_adapter
-      end
-    end
-
-    # Build a connection for token requests (form-encoded, no auth)
-    def build_token_connection
-      Faraday.new(url: BASE_URL) do |conn|
-        conn.request :url_encoded
+        conn.request :url_encoded if url_encoded
         conn.options.open_timeout = OPEN_TIMEOUT
         conn.options.read_timeout = READ_TIMEOUT
         conn.request :retry, retry_options
@@ -45,28 +40,20 @@ module HelpScout
       {
         max: MAX_RETRIES,
         interval: RETRY_INTERVAL,
-        interval_randomness: 0.5,  # Jitter to prevent thundering herd
-        backoff_factor: 2,         # Exponential backoff
+        interval_randomness: 0.5,
+        backoff_factor: 2, # Exponential backoff
         retry_statuses: RETRY_STATUSES,
-        exceptions: retryable_exceptions,
+        exceptions: RETRYABLE_EXCEPTIONS,
         retry_block: method(:on_retry)
       }
     end
 
-    def retryable_exceptions
-      [
-        Faraday::TimeoutError,
-        Faraday::ConnectionFailed,
-        Faraday::RetriableResponse
-      ]
-    end
-
     # Callback invoked before each retry (for observability)
     def on_retry(retry_info)
-      log_retry(retry_info[:env], retry_info[:retry_count], retry_info[:exception])
-    end
+      env = retry_info[:env]
+      retry_count = retry_info[:retry_count]
+      exception = retry_info[:exception]
 
-    def log_retry(env, retry_count, exception)
       status = env&.status
       method = env&.method&.to_s&.upcase
       path = env&.url&.path

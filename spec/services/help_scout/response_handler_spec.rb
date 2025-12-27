@@ -21,8 +21,8 @@ RSpec.describe HelpScout::ResponseHandler do
 
         result = handler.handle(response)
 
-        expect(result["id"]).to eq(123)
-        expect(result["subject"]).to eq("Test")
+        expect(result[:id]).to eq(123)
+        expect(result[:subject]).to eq("Test")
       end
 
       it "returns parsed body for 201" do
@@ -30,7 +30,7 @@ RSpec.describe HelpScout::ResponseHandler do
 
         result = handler.handle(response)
 
-        expect(result["id"]).to eq(456)
+        expect(result[:id]).to eq(456)
       end
 
       it "returns empty hash for 204" do
