@@ -17,12 +17,12 @@ namespace :classify do
 
     # Load sample conversation
     fixture_path = Rails.root.join("spec/fixtures/conversations/sample_conversation.json")
-    conversation = JSON.parse(File.read(fixture_path))
+    conversation = JSON.parse(File.read(fixture_path), symbolize_names: true)
 
-    puts "\n📧 Conversation: #{conversation['subject']}"
-    puts "   Status: #{conversation['status']}"
-    puts "   Tags: #{conversation['tags'].map { |t| t['tag'] }.join(', ')}"
-    puts "   Threads: #{conversation['_embedded']['threads'].size}"
+    puts "\n📧 Conversation: #{conversation[:subject]}"
+    puts "   Status: #{conversation[:status]}"
+    puts "   Tags: #{conversation[:tags].map { |t| t[:tag] }.join(', ')}"
+    puts "   Threads: #{conversation[:_embedded][:threads].size}"
 
     # Classify
     puts "\n🤖 Calling OpenAI API..."
@@ -271,7 +271,7 @@ module ClassifyScenarios
       name: "Customer calms down after initial panic",
       conversation: build_conversation(
         subject: "Problem with my documents",
-        tags: [{ "tag" => "priority enhancer customer worried" }],
+        tags: [{ tag: "priority enhancer customer worried" }],
         threads: [
           customer_message(
             "OMG I think there's a huge problem with my incorporation docs!! " \
@@ -304,34 +304,34 @@ module ClassifyScenarios
 
   def build_conversation(subject:, threads:, tags: [], status: "active")
     {
-      "id" => rand(100_000..999_999),
-      "subject" => subject,
-      "status" => status,
-      "type" => "email",
-      "tags" => tags,
-      "_embedded" => {
-        "threads" => threads
+      id: rand(100_000..999_999),
+      subject: subject,
+      status: status,
+      type: "email",
+      tags: tags,
+      _embedded: {
+        threads: threads
       }
     }
   end
 
   def customer_message(body, created_at: Time.now.iso8601)
     {
-      "id" => rand(100_000..999_999),
-      "type" => "customer",
-      "body" => "<p>#{body}</p>",
-      "createdAt" => created_at,
-      "source" => { "via" => "customer" }
+      id: rand(100_000..999_999),
+      type: "customer",
+      body: "<p>#{body}</p>",
+      createdAt: created_at,
+      source: { via: "customer" }
     }
   end
 
   def agent_reply(body, created_at: Time.now.iso8601)
     {
-      "id" => rand(100_000..999_999),
-      "type" => "message",
-      "body" => "<p>#{body}</p>",
-      "createdAt" => created_at,
-      "source" => { "via" => "user" }
+      id: rand(100_000..999_999),
+      type: "message",
+      body: "<p>#{body}</p>",
+      createdAt: created_at,
+      source: { via: "user" }
     }
   end
 end

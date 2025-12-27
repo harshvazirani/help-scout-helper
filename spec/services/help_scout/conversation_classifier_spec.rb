@@ -146,10 +146,10 @@ RSpec.describe HelpScout::ConversationClassifier do
     context "with invalid priority tag in response" do
       before { stub_openai_response(llm_fixtures["invalid_priority_tag"].to_json) }
 
-      it "falls back to default priority tag" do
+      it "returns nil" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
+        expect(result[:priority_tag]).to eq(nil)
       end
     end
 
@@ -203,7 +203,7 @@ RSpec.describe HelpScout::ConversationClassifier do
       it "returns fallback response" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
+        expect(result[:priority_tag]).to eq(nil)
         expect(result[:enhancer_tags_to_add]).to eq([])
         expect(result[:enhancer_tags_to_remove]).to eq([])
         expect(result[:confidence]).to eq(0.0)
@@ -216,7 +216,7 @@ RSpec.describe HelpScout::ConversationClassifier do
       it "returns fallback response" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
+        expect(result[:priority_tag]).to eq(nil)
         expect(result[:enhancer_tags_to_add]).to eq([])
         expect(result[:enhancer_tags_to_remove]).to eq([])
         expect(result[:confidence]).to eq(0.0)
@@ -229,7 +229,7 @@ RSpec.describe HelpScout::ConversationClassifier do
       it "returns fallback response" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
+        expect(result[:priority_tag]).to eq(nil)
         expect(result[:enhancer_tags_to_add]).to eq([])
         expect(result[:enhancer_tags_to_remove]).to eq([])
         expect(result[:confidence]).to eq(0.0)
@@ -245,7 +245,7 @@ RSpec.describe HelpScout::ConversationClassifier do
       it "returns fallback response" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
+        expect(result[:priority_tag]).to eq(nil)
         expect(result[:enhancer_tags_to_add]).to eq([])
         expect(result[:enhancer_tags_to_remove]).to eq([])
         expect(result[:confidence]).to eq(0.0)
@@ -261,7 +261,7 @@ RSpec.describe HelpScout::ConversationClassifier do
       it "returns fallback response" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
+        expect(result[:priority_tag]).to eq(nil)
         expect(result[:enhancer_tags_to_add]).to eq([])
         expect(result[:enhancer_tags_to_remove]).to eq([])
         expect(result[:confidence]).to eq(0.0)

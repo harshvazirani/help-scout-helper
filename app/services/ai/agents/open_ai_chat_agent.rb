@@ -24,8 +24,6 @@ module Ai
         @model = ENV.fetch("LLM_MODEL", DEFAULT_MODEL)
       end
 
-      # Send a chat request to OpenAI with JSON response format
-      #
       # @param messages [Array<Hash>] Array of message hashes with :role and :content
       # @param temperature [Float] Sampling temperature (0.0-2.0)
       # @param max_completion_tokens [Integer] Maximum tokens in response
@@ -42,6 +40,8 @@ module Ai
           }
         )
 
+        # The openai gem returns hash responses with string keys (external library convention).
+        # We use string keys here to match the library's return format.
         content = response.dig("choices", 0, "message", "content")
 
         if content.nil? || content.empty?

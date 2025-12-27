@@ -5,29 +5,36 @@ module HelpScout
     class ClassificationError < StandardError; end
     class ParseError < StandardError; end
 
+    include TagConstants
+    include ClassificationPrompt
+
     MAX_THREAD_CONTENT_LENGTH = 8000
     MAX_THREADS_TO_INCLUDE = 20
-    REQUIRED_RESPONSE_KEYS = %w[priority_tag active_enhancer_tags].freeze
+    REQUIRED_RESPONSE_KEYS = %i[priority_tag active_enhancer_tags].freeze
 
     # @param conversation [Hash] Help Scout conversation data (supports string/symbol keys)
     # @param current_time [Time] Reference time for evaluating deadlines (defaults to Time.current)
     # @return [Hash] Classification result with :priority_tag, :enhancer_tags_to_add, :enhancer_tags_to_remove, :confidence, :notes
-    # Fallback to default classification on LLM failures
     def classify(conversation, current_time: Time.current)
-      system_prompt = format(ClassificationPrompt::SYSTEM_TEMPLATE,
-                             priority_tags: TagConstants.formatted_priority_tags,
-                             enhancer_tags: TagConstants.formatted_enhancer_tags)
+      # Normalize to symbol keys at entry point for consistent hash access throughout
+      conversation = conversation.deep_symbolize_keys
 
-      threads = extract_threads(conversation)
-      current_tags = extract_current_enhancer_tags(fetch_value(conversation, :tags))
+      system_prompt = format(SYSTEM_TEMPLATE,
+                             priority_tags: formatted_priority_tags,
+                             enhancer_tags: formatted_enhancer_tags)
 
-      user_prompt = format(ClassificationPrompt::USER_TEMPLATE,
+      # DEFENSIVE: Help Scout API returns threads in different locations depending on embed param
+      threads = conversation.dig(:_embedded, :threads) || conversation[:threads] || []
+      current_tags = extract_current_enhancer_tags(conversation[:tags])
+
+      user_prompt = format(USER_TEMPLATE,
              current_time: current_time.utc.strftime("%Y-%m-%d %H:%M UTC (%A)"),
-             subject: fetch_value(conversation, :subject),
-             status: fetch_value(conversation, :status),
-             channel: fetch_value(conversation, :type, "email"),
-             current_tags: format_current_tags(fetch_value(conversation, :tags)),
-             threads: format_threads(threads, fetch_value(conversation, :type, "email")))
+             subject: conversation[:subject],
+             status: conversation[:status],
+             # DEFENSIVE: Help Scout API: :type field (channel) may be missing on some older conversations
+             channel: conversation[:type] || "email",
+             current_tags: format_current_tags(conversation[:tags]),
+             threads: format_threads(threads, conversation[:type] || "email"))
 
       messages = [
         { role: "system", content: system_prompt },
@@ -37,9 +44,10 @@ module HelpScout
       raw_response = Ai::Agents::OpenAiChatAgent.new.chat_json(messages)
       parse_response(raw_response, current_tags)
     rescue Ai::Agents::OpenAiChatAgent::AgentError, ParseError => e
-      Rails.logger.warn("[ConversationClassifier] Classification failed, using fallback: #{e.message}")
+      # DEFENSIVE: LLM failures should not crash the webhook.
+      Rails.logger.warn("[ConversationClassifier] Classification failed: #{e.message}")
       {
-        priority_tag: HelpScout::TagConstants::DEFAULT_PRIORITY_TAG,
+        priority_tag: nil,
         enhancer_tags_to_add: [],
         enhancer_tags_to_remove: [],
         confidence: 0.0,
@@ -49,35 +57,28 @@ module HelpScout
 
     private
 
-    # =========================================================================
-    # Conversation Data Extraction
-    # =========================================================================
-
+    # DEFENSIVE: Help Scout API returns tags as an array of either:
+    # - Hash objects with { tag: "name", id: 123, color: "..." }
+    # - Or sometimes just strings (depending on API endpoint used)
     def format_current_tags(tags)
       return "None" if tags.nil? || tags.empty?
 
-      tags.map do |tag|
-        tag.is_a?(Hash) ? (tag[:tag] || tag["tag"] || tag.to_s) : tag.to_s
-      end.join(", ")
+      tags.map { |tag| tag.is_a?(Hash) ? (tag[:tag] || tag.to_s) : tag.to_s }.join(", ")
     end
 
     # Extract current enhancer tags from conversation tags (for diff computation)
+    # DEFENSIVE: Help Scout API returns tags in mixed formats (see format_current_tags).
+    # We only extract enhancer tags that we manage (excludes deterministic ones like "1+ day old"
+    # which are computed automatically, not managed by LLM)
     def extract_current_enhancer_tags(tags)
       return [] if tags.nil? || tags.empty?
 
       tags.filter_map do |tag|
-        tag_name = tag.is_a?(Hash) ? (tag[:tag] || tag["tag"]) : tag.to_s
-        canonical = HelpScout::TagConstants.canonical_enhancer_tag(tag_name)
+        tag_name = tag.is_a?(Hash) ? tag[:tag] : tag.to_s
+        canonical = canonical_enhancer_tag(tag_name)
         # Only include non-deterministic enhancers (we manage those separately)
-        canonical unless canonical.nil? || HelpScout::TagConstants::DETERMINISTIC_ENHANCERS.include?(canonical)
+        canonical unless canonical.nil? || DETERMINISTIC_ENHANCERS.include?(canonical)
       end.uniq
-    end
-
-    def extract_threads(conversation)
-      embedded = fetch_value(conversation, :_embedded)
-      return fetch_value(embedded, :threads, []) if embedded
-
-      fetch_value(conversation, :threads, [])
     end
 
     def format_threads(threads, channel = "email")
@@ -91,14 +92,16 @@ module HelpScout
     def format_thread(thread, channel)
       sender_type = determine_sender_type(thread)
       direction = determine_direction(thread)
-      timestamp = fetch_value(thread, :createdAt) || fetch_value(thread, :created_at) || "Unknown time"
+      # DEFENSIVE: Help Scout API inconsistency: some endpoints use camelCase (:createdAt),
+      # others use snake_case (:created_at). Check both, fallback to "Unknown time"
+      timestamp = thread[:createdAt] || thread[:created_at] || "Unknown time"
       body = truncate_body(extract_body(thread))
 
       "#{sender_type} (#{direction}) | #{channel} | #{timestamp}\n#{body}"
     end
 
     def determine_sender_type(thread)
-      case fetch_value(thread, :type)
+      case thread[:type]
       when "customer" then "Customer"
       when "message", "reply" then "Agent"
       when "note" then "Internal Note"
@@ -107,14 +110,11 @@ module HelpScout
     end
 
     def determine_direction(thread)
-      source = fetch_value(thread, :source)
-      if source
-        via = fetch_value(source, :via)
-        return "IN" if via == "customer"
-        return "OUT" if via == "user"
-      end
+      via = thread.dig(:source, :via)
+      return "IN" if via == "customer"
+      return "OUT" if via == "user"
 
-      case fetch_value(thread, :type)
+      case thread[:type]
       when "customer" then "IN"
       when "message", "reply", "note" then "OUT"
       else "IN"
@@ -122,7 +122,8 @@ module HelpScout
     end
 
     def extract_body(thread)
-      body = fetch_value(thread, :body, "")
+      # DEFENSIVE: Help Scout API guarantees :body field, but it may be nil in edge cases
+      body = thread[:body] || ""
       body.gsub(/<[^>]+>/, " ").gsub(/\s+/, " ").strip
     end
 
@@ -132,26 +133,18 @@ module HelpScout
       body[0, MAX_THREAD_CONTENT_LENGTH] + "... [truncated]"
     end
 
-    def fetch_value(hash, key, default = nil)
-      return default unless hash.is_a?(Hash)
-
-      hash[key.to_sym] || hash[key.to_s] || default
-    end
-
-    # =========================================================================
-    # Response Parsing
-    # =========================================================================
-
     def parse_response(raw_response, current_enhancer_tags)
       cleaned = clean_response(raw_response)
-      parsed = JSON.parse(cleaned)
+      parsed = JSON.parse(cleaned, symbolize_names: true)
 
       validate_response_structure(parsed)
 
-      priority_tag = validate_priority_tag(parsed["priority_tag"])
-      active_enhancers = validate_enhancer_tags(parsed["active_enhancer_tags"])
-      confidence = parsed["confidence"]&.to_f&.clamp(0.0, 1.0) || 0.0
-      sanitized_notes = parsed["notes"]&.to_s&.strip&.slice(0, 500)
+      priority_tag = validate_priority_tag(parsed[:priority_tag])
+      active_enhancers = validate_enhancer_tags(parsed[:active_enhancer_tags])
+      # DEFENSIVE: LLM may return confidence as string, non-numeric, or out of range
+      confidence = parsed[:confidence]&.to_f&.clamp(0.0, 1.0) || 0.0
+      # DEFENSIVE: LLM notes may be excessively long or contain unexpected characters
+      sanitized_notes = parsed[:notes]&.to_s&.strip&.slice(0, 500)
 
       # Compute diff: Ruby handles this reliably (LLMs are bad at diffing)
       tags_to_add = active_enhancers - current_enhancer_tags
@@ -172,24 +165,27 @@ module HelpScout
       return "" if raw_string.nil?
 
       cleaned = raw_string.to_s.strip
+      # DEFENSIVE: LLM often wraps JSON in markdown code fences (```json ... ```) despite
+      # explicit instructions not to. Strip these before parsing.
       cleaned.gsub(/\A```(?:json)?\s*/, "").gsub(/\s*```\z/, "").strip
     end
 
     def validate_response_structure(parsed)
-      raise ParseError, "Response must be a JSON object" unless parsed.is_a?(Hash)
+      raise ParseError, "Response must be a JSON object with required keys" unless parsed.is_a?(Hash)
 
       missing = REQUIRED_RESPONSE_KEYS - parsed.keys
-      raise ParseError, "Missing required keys: #{missing.join(', ')}" unless missing.empty?
+      raise ParseError, "Missing required keys: #{missing.map(&:to_s).join(', ')}" unless missing.empty?
     end
 
     def validate_priority_tag(tag)
       raise ParseError, "priority_tag cannot be empty" if tag.nil? || tag.to_s.strip.empty?
 
-      canonical = HelpScout::TagConstants.canonical_priority_tag(tag)
+      canonical = canonical_priority_tag(tag)
 
+      # DEFENSIVE: LLM may hallucinate a priority tag not in our defined list.
       if canonical.nil?
-        Rails.logger.warn("[ConversationClassifier] Unknown priority tag: #{tag.inspect}, using default")
-        return HelpScout::TagConstants::DEFAULT_PRIORITY_TAG
+        Rails.logger.warn("[ConversationClassifier] Unknown priority tag: #{tag.inspect}")
+        return nil
       end
 
       canonical
@@ -204,15 +200,19 @@ module HelpScout
       tags.each do |tag|
         next if tag.nil? || tag.to_s.strip.empty?
 
-        canonical = HelpScout::TagConstants.canonical_enhancer_tag(tag)
+        canonical = canonical_enhancer_tag(tag)
 
-        if canonical && !HelpScout::TagConstants::DETERMINISTIC_ENHANCERS.include?(canonical)
+        # DEFENSIVE: LLM may hallucinate enhancer tags or return deterministic ones
+        # (like "1+ day old") that we compute separately. Filter out both cases.
+        if canonical && !DETERMINISTIC_ENHANCERS.include?(canonical)
           valid_tags << canonical
         elsif canonical.nil?
           invalid_tags << tag
         end
       end
 
+      # DEFENSIVE: LLM hallucinations logged but don't crash classification.
+      # We silently drop invalid tags and proceed with valid ones.
       if invalid_tags.any?
         Rails.logger.warn("[ConversationClassifier] Dropped unknown enhancer tags: #{invalid_tags.inspect}")
       end
