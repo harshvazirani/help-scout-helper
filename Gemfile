@@ -44,12 +44,11 @@ gem "sentry-ruby"
 gem "sentry-rails"
 gem "sentry-sidekiq"  # Capture background job errors
 
-# Feature flags for kill switches and dry-run mode
-gem "flipper"
-gem "flipper-active_record"  # Store flags in database
-
 # Safe database migrations
 gem "strong_migrations"
+
+# State machine for webhook delivery lifecycle
+gem "aasm"
 
 group :development, :test do
   # See https://guides.rubyonrails.org/debugging_rails_applications.html#debugging-with-the-debug-gem
