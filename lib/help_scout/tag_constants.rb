@@ -28,7 +28,7 @@ module HelpScout
       ),
       PriorityTag.new(
         name: "priority 5 incorporation pre-sales",
-        description: "Customer asking about incorporation before starting (DEFAULT for new customers in most cases)"
+        description: "Customer asking about incorporation before starting (DEFAULT for NEW CUSTOMERS in MOST CASES)"
       ),
       PriorityTag.new(
         name: "priority 6 gating general document set",
@@ -40,7 +40,7 @@ module HelpScout
       ),
       PriorityTag.new(
         name: "priority 8 general",
-        description: "General support, no crisis/gating/pre-sales angle (includes routine status checks and resolved concerns)"
+        description: "General support, no crisis/gating/pre-sales angle (includes routine status checks and resolved concerns). This is the DEFAULT in case NO OTHER CLASSIFICATION APPLIES."
       ),
       PriorityTag.new(
         name: "priority 9 courtesy mistake/change assistance",
@@ -175,8 +175,8 @@ module HelpScout
     end
 
     def tags_equal?(tag1, tag2)
-      return true if tag1.nil? && tag2.nil?
-      return false if tag1.nil? || tag2.nil?
+      return true if tag1.blank? && tag2.blank?
+      return false if tag1.blank? || tag2.blank?
 
       normalize_tag(tag1) == normalize_tag(tag2)
     end

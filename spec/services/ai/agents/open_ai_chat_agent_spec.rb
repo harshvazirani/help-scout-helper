@@ -30,6 +30,17 @@ RSpec.describe Ai::Agents::OpenAiChatAgent do
 
   let(:agent) { described_class.new }
 
+  describe "#initialize" do
+    context "when OPENAI_API_KEY is missing" do
+      it "raises a descriptive AgentError" do
+        stub_const("ENV", ENV.to_hash.except("OPENAI_API_KEY"))
+
+        expect { described_class.new }
+          .to raise_error(described_class::AgentError, /OPENAI_API_KEY/)
+      end
+    end
+  end
+
   describe "#chat_json" do
     context "when OpenAI returns a valid response" do
       before do
@@ -139,9 +150,8 @@ RSpec.describe Ai::Agents::OpenAiChatAgent do
       expect(described_class::DEFAULT_MAX_COMPLETION_TOKENS).to eq(1000)
     end
 
-    it "has default timeout of 120 seconds" do
-      expect(described_class::DEFAULT_TIMEOUT).to eq(120.0)
+    it "has default timeout of 60 seconds" do
+      expect(described_class::DEFAULT_TIMEOUT).to eq(60.0)
     end
   end
 end
-

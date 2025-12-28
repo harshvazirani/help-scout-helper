@@ -146,10 +146,10 @@ RSpec.describe HelpScout::ConversationClassifier do
     context "with invalid priority tag in response" do
       before { stub_openai_response(llm_fixtures["invalid_priority_tag"].to_json) }
 
-      it "returns nil" do
+      it "returns default priority tag" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(nil)
+        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
       end
     end
 
@@ -200,39 +200,30 @@ RSpec.describe HelpScout::ConversationClassifier do
     context "with missing active_enhancer_tags" do
       before { stub_openai_response(llm_fixtures["missing_active_enhancer_tags"].to_json) }
 
-      it "returns fallback response" do
+      it "returns empty hash" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(nil)
-        expect(result[:enhancer_tags_to_add]).to eq([])
-        expect(result[:enhancer_tags_to_remove]).to eq([])
-        expect(result[:confidence]).to eq(0.0)
+        expect(result).to eq({})
       end
     end
 
     context "with empty priority tag" do
       before { stub_openai_response(llm_fixtures["empty_priority_tag"].to_json) }
 
-      it "returns fallback response" do
+      it "returns default priority tag" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(nil)
-        expect(result[:enhancer_tags_to_add]).to eq([])
-        expect(result[:enhancer_tags_to_remove]).to eq([])
-        expect(result[:confidence]).to eq(0.0)
+        expect(result[:priority_tag]).to eq(HelpScout::TagConstants::DEFAULT_PRIORITY_TAG)
       end
     end
 
     context "with invalid JSON response" do
       before { stub_openai_response("not valid json {") }
 
-      it "returns fallback response" do
+      it "returns empty hash" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(nil)
-        expect(result[:enhancer_tags_to_add]).to eq([])
-        expect(result[:enhancer_tags_to_remove]).to eq([])
-        expect(result[:confidence]).to eq(0.0)
+        expect(result).to eq({})
       end
     end
 
@@ -242,13 +233,10 @@ RSpec.describe HelpScout::ConversationClassifier do
           .to_return(status: 500, body: "Internal Server Error")
       end
 
-      it "returns fallback response" do
+      it "returns empty hash" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(nil)
-        expect(result[:enhancer_tags_to_add]).to eq([])
-        expect(result[:enhancer_tags_to_remove]).to eq([])
-        expect(result[:confidence]).to eq(0.0)
+        expect(result).to eq({})
       end
     end
 
@@ -258,13 +246,10 @@ RSpec.describe HelpScout::ConversationClassifier do
           .to_timeout
       end
 
-      it "returns fallback response" do
+      it "returns empty hash" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:priority_tag]).to eq(nil)
-        expect(result[:enhancer_tags_to_add]).to eq([])
-        expect(result[:enhancer_tags_to_remove]).to eq([])
-        expect(result[:confidence]).to eq(0.0)
+        expect(result).to eq({})
       end
     end
   end

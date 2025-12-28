@@ -5,7 +5,7 @@ namespace :classify do
   task test: :environment do
     api_key = ENV["OPENAI_API_KEY"]
 
-    if api_key.nil? || api_key.empty?
+    if api_key.blank?
       puts "ERROR: Please provide an OpenAI API key"
       puts "Usage: OPENAI_API_KEY=your-key bundle exec rake classify:test"
       exit 1
@@ -21,7 +21,7 @@ namespace :classify do
 
     puts "\n📧 Conversation: #{conversation[:subject]}"
     puts "   Status: #{conversation[:status]}"
-    puts "   Tags: #{conversation[:tags].map { |t| t[:tag] }.join(', ')}"
+    puts "   Tags: #{conversation[:tags].map { |t| t.is_a?(Hash) ? t[:tag] : t.to_s }.join(', ')}"
     puts "   Threads: #{conversation[:_embedded][:threads].size}"
 
     # Classify
@@ -51,7 +51,7 @@ namespace :classify do
   task verify: :environment do
     api_key = ENV["OPENAI_API_KEY"]
 
-    if api_key.nil? || api_key.empty?
+    if api_key.blank?
       puts "ERROR: Please provide an OpenAI API key"
       puts "Usage: OPENAI_API_KEY=your-key bundle exec rake classify:verify"
       exit 1
