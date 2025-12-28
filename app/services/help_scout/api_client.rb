@@ -2,84 +2,63 @@
 
 require "set"
 require_relative "../../../lib/help_scout/error"
-require_relative "token_manager"
-require_relative "connection_factory"
-require_relative "response_handler"
 
 # Docs: https://developer.helpscout.com/mailbox-api/
+# Focused on domain operations only. Delegates plumbing to collaborators.
 module HelpScout
-  # Focused on domain operations only. Delegates plumbing to collaborators.
-
   class ApiClient
+    include ::Logging
+    include ::SentryCapture
+
+    def self.token_manager
+      @token_manager ||= TokenManager.new
+    end
+
     def initialize
-      @connection_factory = ConnectionFactory.new
-      @token_manager = TokenManager.new
       @response_handler = ResponseHandler.new
-      @connection = @connection_factory.build_connection
+      @connection = ConnectionFactory.new.build
     end
 
     # Handles 301 redirects for merged/moved conversations
-    # @param embed [Symbol, Array<Symbol>, nil] Optional embed (e.g., :threads)
+    # @param embed [Symbol, nil] Optional embed (e.g., :threads)
     # @return [Hash] Conversation data with optional embedded threads
     def get_conversation(conversation_id, embed: nil)
       path = "conversations/#{conversation_id}"
-      path += "?embed=#{Array(embed).join(',')}" if embed.present?
+      path += "?embed=#{embed}" if embed.present?
       context = { conversation_id: conversation_id, operation: "get_conversation" }
 
       response = execute_request(:get, path)
       response = follow_redirect(response, embed: embed) if response.status == 301
-
       response_handler.handle(response, context: context)
     end
 
     # Note: This REPLACES all existing tags with the provided list.
-    # On 404, attempts to resolve merged/moved conversation and retry.
-    # Tags are validated and sanitized before sending.
+    # Note: We intentionally do NOT retry on 404 for merged/moved conversations.
     #
     # @param tag_names [Array<String>] Array of tag names to set (empty array removes all tags)
     # @return [Hash] Response data (empty on success)
     def update_tags(conversation_id, tag_names)
-      if tag_names.nil?
-        raise ArgumentError, "tag_names is required (use empty array to remove all tags)"
-      end
+      raise ArgumentError, "tag_names is required (use empty array to remove all tags)" if tag_names.nil?
+      raise ArgumentError, "tag_names must be an array, got #{tag_names.class}" unless tag_names.respond_to?(:each)
 
-      unless tag_names.respond_to?(:each)
-        raise ArgumentError, "tag_names must be an array, got #{tag_names.class}"
-      end
+      sanitized_tags = tag_names.map { |t| t.to_s.strip }.reject(&:empty?).uniq(&:downcase)
+      context = { conversation_id: conversation_id, operation: "update_tags", tag_count: sanitized_tags.size }
 
-      sanitized_tags = sanitize_tags(tag_names)
-      payload = { tags: sanitized_tags }
-      context = {
-        conversation_id: conversation_id,
-        operation: "update_tags",
-        tag_count: sanitized_tags.size
-      }
-
-      response = execute_request(:put, "conversations/#{conversation_id}/tags", payload)
-
-      # Handle merged/moved conversations
-      if response.status == 404
-        resolved = resolve_moved_conversation(conversation_id)
-        if resolved && resolved != conversation_id.to_s
-          Rails.logger.info("[HelpScout::ApiClient] Conversation #{conversation_id} moved to #{resolved}, retrying update_tags")
-          context[:resolved_conversation_id] = resolved
-          response = execute_request(:put, "conversations/#{resolved}/tags", payload)
-        end
-      end
-
+      response = execute_request(:put, "conversations/#{conversation_id}/tags", { tags: sanitized_tags })
       response_handler.handle(response, context: context)
     end
 
     # @return [Hash] Response with _embedded.conversations and pagination info
     def fetch_unassigned_conversations(page: 1, per_page: 25)
       params = {
-        status: "active", # TODO: Check if this should also include pending conversations.
+        status: "all", # get all statuses including closed; clarified with Darby
         sortField: "createdAt",
-        sortOrder: "asc" # oldest first
-      }
-      params[:query] = '(assigned:"Unassigned")'
-      params[:page] = page if page > 1
-      params[:pageSize] = per_page if per_page != 25
+        sortOrder: "asc", # oldest first
+        query: '(assigned:"Unassigned")',
+        mailbox: ENV["HELP_SCOUT_MAILBOX_ID"].presence,
+        page: page > 1 ? page : nil,
+        pageSize: per_page != 25 ? per_page : nil
+      }.compact
 
       path = "conversations?#{URI.encode_www_form(params)}"
       context = { operation: "fetch_unassigned_conversations", page: page }
@@ -96,15 +75,12 @@ module HelpScout
 
     private
 
-    attr_reader :token_manager, :response_handler
+    attr_reader :response_handler
 
     def execute_request(method, path, body = nil, retry_on_401: true)
-      token = token_manager.access_token
+      token = self.class.token_manager.access_token
 
-      # Note: HTTP headers use string keys (not symbols) as they are external HTTP protocol
-      # metadata, not parsed JSON application data. This follows standard Ruby HTTP client
-      # conventions and creates a clear separation: JSON response bodies use symbol keys,
-      # while protocol-level headers/ENV use string keys.
+      # HTTP headers use string keys (external protocol data, not parsed JSON)
       response = @connection.public_send(method, path) do |req|
         req.headers["Authorization"] = "Bearer #{token}"
         req.headers["Accept"] = "application/json"
@@ -116,8 +92,8 @@ module HelpScout
 
       # Auto-retry once on 401 (token may have been revoked externally)
       if response.status == 401 && retry_on_401
-        Rails.logger.info("[HelpScout::ApiClient] Received 401, refreshing token and retrying")
-        token_manager.invalidate!
+        log_message(:info, "Received 401, refreshing token and retrying")
+        self.class.token_manager.invalidate!
         return execute_request(method, path, body, retry_on_401: false)
       end
 
@@ -131,9 +107,9 @@ module HelpScout
     end
 
     def raise_network_error(message, original_error, method, path)
-      Rails.logger.error("[HelpScout::ApiClient] #{message}: #{method.to_s.upcase} #{path}")
+      log_message(:error, "#{message}: #{method.to_s.upcase} #{path}")
       error = NetworkError.new("Help Scout API #{message}", original_error: original_error)
-      capture_to_sentry(error, { method: method.to_s.upcase, path: path })
+      capture_exception(error, { method: method.to_s.upcase, path: path })
       raise error
     end
 
@@ -146,66 +122,10 @@ module HelpScout
       new_id = match[1] if match
       return response unless new_id
 
-      Rails.logger.info("[HelpScout::ApiClient] Following redirect to conversation #{new_id}")
+      log_message(:info, "Following redirect to conversation #{new_id}")
       path = "conversations/#{new_id}"
-      path += "?embed=#{Array(embed).join(',')}" if embed.present?
+      path += "?embed=#{embed}" if embed.present?
       execute_request(:get, path)
-    end
-
-    def resolve_moved_conversation(conversation_id)
-      response = execute_request(:get, "conversations/#{conversation_id}")
-
-      case response.status
-      when 301
-        # HTTP headers use string keys (external protocol data, not parsed JSON)
-        location = response.headers["Location"]
-        return nil unless location
-
-        match = location.match(%r{/conversations/(\d+)})
-        match[1] if match
-      when 200
-        conversation_id.to_s
-      end
-    rescue HelpScout::Error => e
-      Rails.logger.warn("[HelpScout::ApiClient] Failed to resolve moved conversation #{conversation_id}: #{e.message}")
-      nil
-    end
-
-    def sanitize_tags(tags)
-      seen = Set.new
-      duplicates_removed = 0
-      blanks_removed = 0
-
-      result = tags.each_with_object([]) do |tag, arr|
-        cleaned = tag.to_s.strip
-        if cleaned.empty?
-          blanks_removed += 1
-          next
-        end
-
-        normalized = cleaned.downcase
-        if seen.include?(normalized)
-          duplicates_removed += 1
-        else
-          seen.add(normalized)
-          arr << cleaned
-        end
-      end
-
-      Rails.logger.warn("[HelpScout::ApiClient] Removed #{blanks_removed} blank tag(s)") if blanks_removed > 0
-      Rails.logger.warn("[HelpScout::ApiClient] Removed #{duplicates_removed} duplicate tag(s)") if duplicates_removed > 0
-
-      result
-    end
-
-    def capture_to_sentry(error, context)
-      return unless defined?(Sentry) && Sentry.initialized?
-
-      Sentry.capture_exception(error, extra: context.merge(
-        error_class: error.class.name,
-        status_code: error.respond_to?(:status_code) ? error.status_code : nil,
-        log_ref: error.respond_to?(:log_ref) ? error.log_ref : nil
-      ))
     end
   end
 end

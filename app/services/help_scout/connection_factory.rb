@@ -6,66 +6,41 @@ module HelpScout
   # - Retry middleware configuration with exponential backoff
   # - Timeout configuration
   class ConnectionFactory
+    include ::Logging
+
     BASE_URL = "https://api.helpscout.net/v2".freeze
+    TIMEOUTS = { open_timeout: 10, read_timeout: 30 }
+    RETRY_OPTIONS = {
+      max: 2,
+      interval: (ENV["RAILS_ENV"] == "test" ? 0.01 : 0.5),
+      interval_randomness: 0.5,
+      backoff_factor: 2, # Exponential backoff
+      retry_statuses: [408, 502, 503, 504], # Note: 429 (rate limit) is intentionally NOT retried
+      exceptions: [Faraday::TimeoutError, Faraday::ConnectionFailed, Faraday::RetriableResponse]
+    }.freeze
 
-    RETRYABLE_EXCEPTIONS = [
-      Faraday::TimeoutError,
-      Faraday::ConnectionFailed,
-      Faraday::RetriableResponse
-    ].freeze
-
-    # Note: 429 (rate limit) is intentionally NOT retried at the connection level.
-    # RateLimitError surfaces immediately so callers can reschedule work appropriately
-    # (e.g., retry_job wait: retry_after.seconds) without blocking workers.
-    OPEN_TIMEOUT = 10
-    READ_TIMEOUT = 30
-    MAX_RETRIES = 2
-    # Use 10ms interval in tests to keep test suite fast
-    RETRY_INTERVAL = (ENV["RAILS_ENV"] == "test" ? 0.01 : 0.5)
-    RETRY_STATUSES = [408, 502, 503, 504].freeze
-
-    def build_connection(url_encoded: false)
+    def build
       Faraday.new(url: BASE_URL) do |conn|
-        conn.request :url_encoded if url_encoded
-        conn.options.open_timeout = OPEN_TIMEOUT
-        conn.options.read_timeout = READ_TIMEOUT
-        conn.request :retry, retry_options
+        conn.options.update(TIMEOUTS)
+        conn.request :retry, RETRY_OPTIONS.merge(retry_block: method(:on_retry))
         conn.adapter Faraday.default_adapter
       end
     end
 
     private
 
-    def retry_options
-      {
-        max: MAX_RETRIES,
-        interval: RETRY_INTERVAL,
-        interval_randomness: 0.5,
-        backoff_factor: 2, # Exponential backoff
-        retry_statuses: RETRY_STATUSES,
-        exceptions: RETRYABLE_EXCEPTIONS,
-        retry_block: method(:on_retry)
-      }
-    end
-
     # Callback invoked before each retry (for observability)
     def on_retry(retry_info)
-      env = retry_info[:env]
-      retry_count = retry_info[:retry_count]
-      exception = retry_info[:exception]
+      # Extract variables directly from the hash
+      retry_info => { env:, retry_count:, exception: }
 
-      status = env&.status
-      method = env&.method&.to_s&.upcase
-      path = env&.url&.path
+      log_params = { retry_count: retry_count, method: env&.method&.to_s&.upcase, path: env&.url&.path }
 
       if exception
-        message = "Retry #{retry_count} after #{exception.class}: #{method} #{path}"
-        Rails.logger.info("[HelpScout::ConnectionFactory] #{message}")
-      elsif status
-        message = "Retry #{retry_count} after HTTP #{status}: #{method} #{path}"
-        Rails.logger.info("[HelpScout::ConnectionFactory] #{message}")
+        log_message(:info, "Retry after exception", log_params.merge(exception: exception.class.name))
+      elsif env&.status
+        log_message(:info, "Retry after HTTP status", log_params.merge(status: env.status))
       end
     end
   end
 end
-

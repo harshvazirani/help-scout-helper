@@ -41,29 +41,7 @@ RSpec.describe HelpScout::Conversations do
       allow(ENV).to receive(:[]).and_call_original
       allow(ENV).to receive(:[]).with("HELPSCOUT_APP_ID").and_return(client_id)
       allow(ENV).to receive(:[]).with("HELPSCOUT_APP_SECRET").and_return(client_secret)
-    end
-
-    describe ".unassigned" do
-      it "returns active unassigned conversations sorted by createdAt asc" do
-        stub_token_request
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=active")
-          .to_return(status: 200, body: conversations_list_response.to_json)
-
-        result = described_class.unassigned
-
-        expect(result.length).to eq(2)
-        expect(result[0][:subject]).to eq("Test 1")
-      end
-
-      it "supports pagination" do
-        stub_token_request
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?page=2&pageSize=50&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=active")
-          .to_return(status: 200, body: conversations_list_response.to_json)
-
-        result = described_class.unassigned(page: 2, per_page: 50)
-
-        expect(result).to be_an(Array)
-      end
+      allow(ENV).to receive(:[]).with("HELP_SCOUT_MAILBOX_ID").and_return(nil)
     end
 
     describe ".get_all_unassigned" do
@@ -79,9 +57,9 @@ RSpec.describe HelpScout::Conversations do
           "page" => { "number" => 2, "totalPages" => 2, "totalElements" => 4 }
         }
 
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?pageSize=50&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=active")
+        stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
           .to_return(status: 200, body: page1_response.to_json)
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?page=2&pageSize=50&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=active")
+        stub_request(:get, "https://api.helpscout.net/v2/conversations?page=2&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
           .to_return(status: 200, body: page2_response.to_json)
 
         result = described_class.get_all_unassigned
@@ -98,12 +76,58 @@ RSpec.describe HelpScout::Conversations do
           "page" => { "number" => 1, "totalPages" => 1, "totalElements" => 1 }
         }
 
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?pageSize=50&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=active")
+        stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
           .to_return(status: 200, body: single_page_response.to_json)
 
         result = described_class.get_all_unassigned
 
         expect(result.length).to eq(1)
+      end
+
+      it "respects max_pages limit" do
+        stub_token_request
+
+        page1_response = {
+          "_embedded" => { "conversations" => [{ "id" => 1 }, { "id" => 2 }] },
+          "page" => { "number" => 1, "totalPages" => 5, "totalElements" => 10 }
+        }
+        page2_response = {
+          "_embedded" => { "conversations" => [{ "id" => 3 }, { "id" => 4 }] },
+          "page" => { "number" => 2, "totalPages" => 5, "totalElements" => 10 }
+        }
+
+        stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+          .to_return(status: 200, body: page1_response.to_json)
+        stub_request(:get, "https://api.helpscout.net/v2/conversations?page=2&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+          .to_return(status: 200, body: page2_response.to_json)
+
+        result = described_class.get_all_unassigned(per_page: 25, max_pages: 2)
+
+        expect(result.length).to eq(4)
+        expect(result.map { |c| c[:id] }).to eq([1, 2, 3, 4])
+      end
+
+      it "stops at max_pages even if more pages exist" do
+        stub_token_request
+
+        page1_response = {
+          "_embedded" => { "conversations" => [{ "id" => 1 }] },
+          "page" => { "number" => 1, "totalPages" => 10, "totalElements" => 10 }
+        }
+        page2_response = {
+          "_embedded" => { "conversations" => [{ "id" => 2 }] },
+          "page" => { "number" => 2, "totalPages" => 10, "totalElements" => 10 }
+        }
+
+        stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+          .to_return(status: 200, body: page1_response.to_json)
+        stub_request(:get, "https://api.helpscout.net/v2/conversations?page=2&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+          .to_return(status: 200, body: page2_response.to_json)
+
+        result = described_class.get_all_unassigned(per_page: 25, max_pages: 2)
+
+        expect(result.length).to eq(2)
+        expect(result.map { |c| c[:id] }).to eq([1, 2])
       end
     end
 
@@ -158,18 +182,20 @@ RSpec.describe HelpScout::Conversations do
         ],
         _embedded: {
           threads: [
-            { id: 1, type: "customer", body: "First customer message" },
-            { id: 2, type: "message", body: "Agent reply" },
-            { id: 3, type: "customer", body: "Second customer message" }
+            { id: 1, type: "customer", source: { via: "customer" }, body: "First customer message", created_at: 10.minutes.ago.iso8601 },
+            { id: 2, type: "message", source: { via: "user" }, body: "Agent reply", created_at: 5.minutes.ago.iso8601 },
+            { id: 3, type: "customer", source: { via: "customer" }, body: "Second customer message", created_at: 3.minutes.ago.iso8601 }
           ]
         }
       }
     end
 
     let(:mock_client) { instance_double(HelpScout::ApiClient) }
-    let(:conversation) { described_class.new(123, client: mock_client) }
+    let(:conversation) { described_class.new(123) }
 
     before do
+      # Stub the default_client class method to return our mock
+      allow(described_class).to receive(:default_client).and_return(mock_client)
       allow(mock_client).to receive(:get_conversation)
         .with(123, embed: :threads)
         .and_return(conversation_data)
@@ -178,11 +204,6 @@ RSpec.describe HelpScout::Conversations do
     describe "#initialize" do
       it "sets conversation_id" do
         expect(conversation.conversation_id).to eq(123)
-      end
-
-      it "accepts optional client" do
-        conv = described_class.new(456, client: mock_client)
-        expect(conv.conversation_id).to eq(456)
       end
     end
 
@@ -222,9 +243,10 @@ RSpec.describe HelpScout::Conversations do
 
       it "returns empty array when no threads" do
         allow(mock_client).to receive(:get_conversation)
+          .with(456, embed: :threads)
           .and_return({ _embedded: {} })
 
-        conv = described_class.new(456, client: mock_client)
+        conv = described_class.new(456)
         expect(conv.threads).to eq([])
       end
     end
@@ -236,49 +258,52 @@ RSpec.describe HelpScout::Conversations do
 
       it "handles conversations without tags" do
         allow(mock_client).to receive(:get_conversation)
+          .with(456, embed: :threads)
           .and_return({ id: 456 })
 
-        conv = described_class.new(456, client: mock_client)
+        conv = described_class.new(456)
         expect(conv.tags).to eq([])
       end
     end
 
     describe "#latest_thread" do
-      it "returns the first thread" do
+      it "returns the last thread" do
         thread = conversation.latest_thread
 
-        expect(thread[:id]).to eq(1)
+        expect(thread[:id]).to eq(3)
         expect(thread[:type]).to eq("customer")
       end
 
       it "returns nil when no threads" do
         allow(mock_client).to receive(:get_conversation)
+          .with(456, embed: :threads)
           .and_return({ _embedded: { threads: [] } })
 
-        conv = described_class.new(456, client: mock_client)
+        conv = described_class.new(456)
         expect(conv.latest_thread).to be_nil
       end
     end
 
     describe "#latest_customer_thread" do
-      it "returns the first customer thread" do
+      it "returns the latest customer thread" do
         thread = conversation.latest_customer_thread
 
-        expect(thread[:id]).to eq(1)
+        expect(thread[:id]).to eq(3)
         expect(thread[:type]).to eq("customer")
       end
 
       it "returns nil when no customer threads" do
         allow(mock_client).to receive(:get_conversation)
-          .and_return({ _embedded: { threads: [{ id: 1, type: "message" }] } })
+          .with(456, embed: :threads)
+          .and_return({ _embedded: { threads: [{ id: 1, type: "message", source: { via: "user" } }] } })
 
-        conv = described_class.new(456, client: mock_client)
+        conv = described_class.new(456)
         expect(conv.latest_customer_thread).to be_nil
       end
     end
 
     describe "#latest_agent_reply" do
-      it "returns the first agent reply (type: message)" do
+      it "returns the last agent reply" do
         thread = conversation.latest_agent_reply
 
         expect(thread[:id]).to eq(2)
@@ -286,37 +311,112 @@ RSpec.describe HelpScout::Conversations do
       end
     end
 
-    describe "#customer_messages_since_last_agent_reply" do
+    describe "#unreplied_customer_messages" do
       it "counts customer messages before first agent reply" do
-        expect(conversation.customer_messages_since_last_agent_reply).to eq(1)
+        expect(conversation.unreplied_customer_messages).to eq(1)
       end
 
       it "counts multiple customer messages when no agent reply yet" do
-        allow(mock_client).to receive(:get_conversation).and_return({
-          _embedded: {
-            threads: [
-              { id: 2, type: "customer", body: "Second message" },
-              { id: 1, type: "customer", body: "First message" }
-            ]
-          }
-        })
+        allow(mock_client).to receive(:get_conversation)
+          .with(456, embed: :threads)
+          .and_return({
+            _embedded: {
+              threads: [
+                { id: 2, type: "customer", source: { via: "customer" }, body: "Second message", created_at: 5.minutes.ago.iso8601 },
+                { id: 1, type: "customer", source: { via: "customer" }, body: "First message", created_at: 10.minutes.ago.iso8601 }
+              ]
+            }
+          })
 
-        conv = described_class.new(456, client: mock_client)
-        expect(conv.customer_messages_since_last_agent_reply).to eq(2)
+        conv = described_class.new(456)
+        expect(conv.unreplied_customer_messages).to eq(2)
       end
 
       it "returns zero when agent reply is most recent" do
-        allow(mock_client).to receive(:get_conversation).and_return({
-          _embedded: {
-            threads: [
-              { id: 2, type: "message", body: "Agent reply" },
-              { id: 1, type: "customer", body: "Customer message" }
-            ]
-          }
-        })
+        allow(mock_client).to receive(:get_conversation)
+          .with(456, embed: :threads)
+          .and_return({
+            _embedded: {
+              threads: [
+                { id: 2, type: "message", source: { via: "user" }, body: "Agent reply", created_at: 5.minutes.ago.iso8601 },
+                { id: 1, type: "customer", source: { via: "customer" }, body: "Customer message", created_at: 10.minutes.ago.iso8601 }
+              ]
+            }
+          })
 
-        conv = described_class.new(456, client: mock_client)
-        expect(conv.customer_messages_since_last_agent_reply).to eq(0)
+        conv = described_class.new(456)
+        expect(conv.unreplied_customer_messages).to eq(0)
+      end
+
+      context "when channel_filter is email" do
+        it "only counts customer messages with email type" do
+          allow(mock_client).to receive(:get_conversation)
+            .with(789, embed: :threads)
+            .and_return({
+              _embedded: {
+                threads: [
+                  { id: 1, type: "customer", source: { via: "customer", type: "email" }, body: "First email", created_at: 10.minutes.ago.iso8601 },
+                  { id: 2, type: "customer", source: { via: "customer", type: "chat" }, body: "Chat message", created_at: 5.minutes.ago.iso8601 },
+                  { id: 3, type: "customer", source: { via: "customer", type: "email" }, body: "Latest email", created_at: 3.minutes.ago.iso8601 }
+                ]
+              }
+            })
+
+          conv = described_class.new(789)
+          # Threads are sorted oldest to newest, then reversed for processing
+          # Processing order: thread 3 (email) -> thread 2 (chat, skipped) -> thread 1 (email)
+          expect(conv.unreplied_customer_messages("email")).to eq(2)
+        end
+
+        it "excludes non-email customer messages" do
+          allow(mock_client).to receive(:get_conversation)
+            .with(790, embed: :threads)
+            .and_return({
+              _embedded: {
+                threads: [
+                  { id: 2, type: "customer", source: { via: "customer", type: "chat" }, body: "Chat message", created_at: 5.minutes.ago.iso8601 },
+                  { id: 1, type: "customer", source: { via: "customer", type: "phone" }, body: "Phone message", created_at: 10.minutes.ago.iso8601 }
+                ]
+              }
+            })
+
+          conv = described_class.new(790)
+          expect(conv.unreplied_customer_messages("email")).to eq(0)
+        end
+
+        it "stops counting when agent reply is found, even if email messages exist after" do
+          allow(mock_client).to receive(:get_conversation)
+            .with(791, embed: :threads)
+            .and_return({
+              _embedded: {
+                threads: [
+                  { id: 4, type: "customer", source: { via: "customer", type: "email" }, body: "Email after reply", created_at: 1.minute.ago.iso8601 },
+                  { id: 3, type: "message", source: { via: "user" }, body: "Agent reply", created_at: 2.minutes.ago.iso8601 },
+                  { id: 2, type: "customer", source: { via: "customer", type: "email" }, body: "Email before reply", created_at: 5.minutes.ago.iso8601 },
+                  { id: 1, type: "customer", source: { via: "customer", type: "chat" }, body: "Chat message", created_at: 10.minutes.ago.iso8601 }
+                ]
+              }
+            })
+
+          conv = described_class.new(791)
+          expect(conv.unreplied_customer_messages("email")).to eq(1)
+        end
+
+        it "returns zero when no email customer messages exist before agent reply" do
+          allow(mock_client).to receive(:get_conversation)
+            .with(792, embed: :threads)
+            .and_return({
+              _embedded: {
+                threads: [
+                  { id: 2, type: "message", source: { via: "user" }, body: "Agent reply", created_at: 5.minutes.ago.iso8601 },
+                  { id: 1, type: "customer", source: { via: "customer", type: "chat" }, body: "Chat message", created_at: 10.minutes.ago.iso8601 }
+                ]
+              }
+            })
+
+          conv = described_class.new(792)
+          expect(conv.unreplied_customer_messages("email")).to eq(0)
+        end
       end
     end
 
@@ -326,7 +426,7 @@ RSpec.describe HelpScout::Conversations do
         conversation.latest_thread
         conversation.latest_customer_thread
         conversation.latest_agent_reply
-        conversation.customer_messages_since_last_agent_reply
+        conversation.unreplied_customer_messages
         conversation.tags
 
         expect(mock_client).to have_received(:get_conversation).once

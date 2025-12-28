@@ -7,35 +7,35 @@ RSpec.describe HelpScout::ConnectionFactory do
 
   describe "constants" do
     it "defines default timeout values" do
-      expect(described_class::OPEN_TIMEOUT).to eq(10)
-      expect(described_class::READ_TIMEOUT).to eq(30)
-      expect(described_class::MAX_RETRIES).to eq(2)
-      expect(described_class::RETRY_INTERVAL).to eq(0.01)
+      expect(described_class::TIMEOUTS[:open_timeout]).to eq(10)
+      expect(described_class::TIMEOUTS[:read_timeout]).to eq(30)
+      expect(described_class::RETRY_OPTIONS[:max]).to eq(2)
+      expect(described_class::RETRY_OPTIONS[:interval]).to eq(0.01)
     end
   end
 
-  describe "#build_connection" do
+  describe "#build" do
     it "returns a Faraday connection" do
-      conn = factory.build_connection
+      conn = factory.build
 
       expect(conn).to be_a(Faraday::Connection)
     end
 
     it "sets the base URL" do
-      conn = factory.build_connection
+      conn = factory.build
 
       expect(conn.url_prefix.to_s).to eq("https://api.helpscout.net/v2")
     end
 
     it "configures timeouts" do
-      conn = factory.build_connection
+      conn = factory.build
 
       expect(conn.options.open_timeout).to eq(10)
       expect(conn.options.read_timeout).to eq(30)
     end
 
     it "includes retry middleware" do
-      conn = factory.build_connection
+      conn = factory.build
 
       # Check that retry middleware is in the builder
       middleware_names = conn.builder.handlers.map(&:name)
@@ -45,7 +45,7 @@ RSpec.describe HelpScout::ConnectionFactory do
 
   describe "retry configuration" do
     it "retries on configured status codes" do
-      retryable = described_class::RETRY_STATUSES
+      retryable = described_class::RETRY_OPTIONS[:retry_statuses]
 
       expect(retryable).to include(408)  # Request Timeout
       expect(retryable).to include(502)  # Bad Gateway
@@ -57,7 +57,7 @@ RSpec.describe HelpScout::ConnectionFactory do
       # 429s surface immediately as RateLimitError so callers can
       # reschedule work (e.g., retry_job wait: retry_after.seconds)
       # without blocking workers or holding connections
-      retryable = described_class::RETRY_STATUSES
+      retryable = described_class::RETRY_OPTIONS[:retry_statuses]
 
       expect(retryable).not_to include(429)
     end

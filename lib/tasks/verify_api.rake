@@ -24,7 +24,7 @@ namespace :help_scout do
     puts "─" * 70
 
     begin
-      unassigned = HelpScout::Conversations.unassigned(per_page: 5)
+      unassigned = HelpScout::Conversations.get_all_unassigned(per_page: 5, max_pages: 1)
 
       if unassigned.any?
         puts "   ✓ Found #{unassigned.size} unassigned conversations"
@@ -63,28 +63,10 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 3. Get Conversation with Threads (embed)
+      # 3. Get Conversation with Embedded Threads
       # =========================================================================
       puts "─" * 70
       puts "3. Testing ApiClient#get_conversation with embed: :threads"
-      puts "─" * 70
-
-      begin
-        conversation = client.get_conversation(conversation_id, embed: :threads)
-        threads = conversation.dig(:_embedded, :threads) || []
-        puts "   ✓ Retrieved conversation with #{threads.size} embedded threads"
-        results[:passed] << "get_conversation(embed: :threads)"
-      rescue => e
-        puts "   ✗ FAILED: #{e.class} - #{e.message}"
-        results[:failed] << "get_conversation(embed: :threads)"
-      end
-      puts
-
-      # =========================================================================
-      # 4. Get Conversation with Embedded Threads
-      # =========================================================================
-      puts "─" * 70
-      puts "4. Testing ApiClient#get_conversation with embed: :threads"
       puts "─" * 70
 
       begin
@@ -93,7 +75,7 @@ namespace :help_scout do
         puts "   ✓ Retrieved conversation with #{threads.size} embedded threads"
         if threads.any?
           thread = threads.first
-          puts "   ✓ Latest thread type: #{thread[:type]}, created: #{thread[:createdAt]}"
+          puts "   ✓ Latest thread type: #{thread[:type]}, created: #{thread[:created_at]}"
         end
         results[:passed] << "get_conversation(embed: :threads)"
       rescue => e
@@ -103,15 +85,15 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 5. Get Conversation (to extract tags)
+      # 4. Get Conversation (to extract tags)
       # =========================================================================
       puts "─" * 70
-      puts "5. Testing get conversation for tags"
+      puts "4. Testing get conversation for tags"
       puts "─" * 70
 
       begin
         conversation = client.get_conversation(conversation_id)
-        tags = (conversation[:tags] || []).map { |t| t[:tag] || t[:name] }.compact
+        tags = (conversation[:tags] || []).map { |t| t[:tag] }.compact
         puts "   ✓ Retrieved #{tags.size} tags: #{tags.join(', ').truncate(60)}"
         original_tags = tags
         results[:passed] << "get_conversation (tags)"
@@ -123,11 +105,11 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 6. Update Tags (and restore)
+      # 5. Update Tags (and restore)
       # =========================================================================
       if original_tags
         puts "─" * 70
-        puts "6. Testing ApiClient#update_tags"
+        puts "5. Testing ApiClient#update_tags"
         puts "─" * 70
 
         begin
@@ -154,20 +136,20 @@ namespace :help_scout do
       end
 
       # =========================================================================
-      # 7. Get Customer (from conversation)
+      # 6. Get Customer (from conversation)
       # =========================================================================
       puts "─" * 70
-      puts "7. Testing ApiClient#get_customer"
+      puts "6. Testing ApiClient#get_customer"
       puts "─" * 70
 
       begin
         conversation = client.get_conversation(conversation_id)
-        customer_id = conversation.dig(:primaryCustomer, :id)
+        customer_id = conversation.dig(:primary_customer, :id)
 
         if customer_id
           customer = client.get_customer(customer_id)
           puts "   ✓ Retrieved customer ##{customer[:id]}"
-          puts "   ✓ Name: #{customer[:firstName]} #{customer[:lastName]}"
+          puts "   ✓ Name: #{customer[:first_name]} #{customer[:last_name]}"
           results[:passed] << "get_customer"
         else
           puts "   ⚠ No customer ID found in conversation"
@@ -189,32 +171,15 @@ namespace :help_scout do
     puts
 
     # =========================================================================
-    # 8. Conversations.unassigned
+    # 7. Conversations.get_all_unassigned
     # =========================================================================
     puts "─" * 70
-    puts "8. Testing HelpScout::Conversations.unassigned"
+    puts "7. Testing HelpScout::Conversations.get_all_unassigned"
     puts "─" * 70
 
     begin
-      unassigned = HelpScout::Conversations.unassigned(per_page: 3)
-      puts "   ✓ Retrieved #{unassigned.size} unassigned conversations"
-      results[:passed] << "Conversations.unassigned"
-    rescue => e
-      puts "   ✗ FAILED: #{e.class} - #{e.message}"
-      results[:failed] << "Conversations.unassigned"
-    end
-    puts
-
-    # =========================================================================
-    # 9. Conversations.get_all_unassigned
-    # =========================================================================
-    puts "─" * 70
-    puts "9. Testing HelpScout::Conversations.get_all_unassigned"
-    puts "─" * 70
-
-    begin
-      all_unassigned = HelpScout::Conversations.get_all_unassigned(per_page: 10)
-      puts "   ✓ Retrieved #{all_unassigned.size} total unassigned conversations (all pages)"
+      all_unassigned = HelpScout::Conversations.get_all_unassigned(per_page: 10, max_pages: 3)
+      puts "   ✓ Retrieved #{all_unassigned.size} total unassigned conversations (max 3 pages)"
       results[:passed] << "Conversations.get_all_unassigned"
     rescue => e
       puts "   ✗ FAILED: #{e.class} - #{e.message}"
@@ -224,10 +189,10 @@ namespace :help_scout do
 
     if conversation_id
       # =========================================================================
-      # 10. Conversations.get
+      # 8. Conversations.get
       # =========================================================================
       puts "─" * 70
-      puts "10. Testing HelpScout::Conversations.get"
+      puts "8. Testing HelpScout::Conversations.get"
       puts "─" * 70
 
       begin
@@ -241,10 +206,10 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 11. Conversations#tags (instance method)
+      # 9. Conversations#tags (instance method)
       # =========================================================================
       puts "─" * 70
-      puts "12. Testing HelpScout::Conversations#tags"
+      puts "9. Testing HelpScout::Conversations#tags"
       puts "─" * 70
 
       begin
@@ -259,10 +224,10 @@ namespace :help_scout do
       puts
 
       # =========================================================================
-      # 12. Conversations#customer (instance method)
+      # 10. Conversations#customer (instance method)
       # =========================================================================
       puts "─" * 70
-      puts "13. Testing HelpScout::Conversations#customer"
+      puts "10. Testing HelpScout::Conversations#customer"
       puts "─" * 70
 
       begin
@@ -296,10 +261,10 @@ namespace :help_scout do
 
     if conversation_id
       # =========================================================================
-      # 13. Conversations instance methods
+      # 11. Conversations instance methods
       # =========================================================================
       puts "─" * 70
-      puts "14. Testing HelpScout::Conversations instance methods"
+      puts "11. Testing HelpScout::Conversations instance methods"
       puts "─" * 70
 
       begin
@@ -310,26 +275,26 @@ namespace :help_scout do
         
         latest_thread = conversation.latest_thread
         if latest_thread
-          puts "   ✓ Latest thread: type=#{latest_thread[:type]}, created=#{latest_thread[:createdAt]}"
+          puts "   ✓ Latest thread: type=#{latest_thread[:type]}, created=#{latest_thread[:created_at]}"
         else
           puts "   ✓ No threads found (nil returned)"
         end
         
         customer_thread = conversation.latest_customer_thread
         if customer_thread
-          puts "   ✓ Latest customer thread: created=#{customer_thread[:createdAt]}"
+          puts "   ✓ Latest customer thread: created=#{customer_thread[:created_at]}"
         else
           puts "   ✓ No customer threads found (nil returned)"
         end
         
         agent_reply = conversation.latest_agent_reply
         if agent_reply
-          puts "   ✓ Latest agent reply: created=#{agent_reply[:createdAt]}"
+          puts "   ✓ Latest agent reply: created=#{agent_reply[:created_at]}"
         else
           puts "   ✓ No agent replies found (nil returned)"
         end
         
-        count = conversation.customer_messages_since_last_agent_reply
+        count = conversation.unreplied_customer_messages
         puts "   ✓ Customer messages since last agent reply: #{count}"
         
         tags = conversation.tags

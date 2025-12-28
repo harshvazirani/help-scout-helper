@@ -8,7 +8,13 @@ RSpec.describe HelpScout::ApiClient do
   let(:access_token) { "test_access_token_abc123" }
 
   before do
-    stub_const("ENV", ENV.to_hash.merge("HELPSCOUT_APP_ID" => client_id, "HELPSCOUT_APP_SECRET" => client_secret))
+    stub_const("ENV", ENV.to_hash.merge(
+      "HELPSCOUT_APP_ID" => client_id,
+      "HELPSCOUT_APP_SECRET" => client_secret,
+      "HELP_SCOUT_MAILBOX_ID" => nil
+    ))
+    # Reset ApiClient's class-level token manager to ensure no cached token
+    described_class.instance_variable_set(:@token_manager, nil)
   end
 
   let(:client) { described_class.new }
@@ -28,20 +34,6 @@ RSpec.describe HelpScout::ApiClient do
   end
 
   describe "#initialize" do
-    it "raises ArgumentError when client_id is missing" do
-      stub_const("ENV", ENV.to_hash.except("HELPSCOUT_APP_ID"))
-
-      expect { described_class.new }
-        .to raise_error(ArgumentError, /client_id is required/)
-    end
-
-    it "raises ArgumentError when client_secret is missing" do
-      stub_const("ENV", ENV.to_hash.except("HELPSCOUT_APP_SECRET"))
-
-      expect { described_class.new }
-        .to raise_error(ArgumentError, /client_secret is required/)
-    end
-
     it "reads credentials from ENV" do
       stub_const("ENV", ENV.to_hash.merge("HELPSCOUT_APP_ID" => "env_client_id", "HELPSCOUT_APP_SECRET" => "env_client_secret"))
 
@@ -87,7 +79,7 @@ RSpec.describe HelpScout::ApiClient do
         .to_return(status: 401, body: { error: "invalid_client" }.to_json)
 
       expect { client.get_conversation(123) }
-        .to raise_error(HelpScout::UnauthorizedError, /Failed to obtain Help Scout access token/)
+        .to raise_error(HelpScout::UnauthorizedError, /Auth failed/)
     end
   end
 
@@ -140,15 +132,6 @@ RSpec.describe HelpScout::ApiClient do
       expect(result[:id]).to eq(3178533081)
       expect(result[:_embedded][:threads].length).to eq(2)
       expect(result[:_embedded][:threads][0][:body]).to eq("Hello")
-    end
-
-    it "supports multiple embed options as array" do
-      stub_request(:get, "https://api.helpscout.net/v2/conversations/123?embed=threads,mailboxes")
-        .to_return(status: 200, body: { id: 123 }.to_json)
-
-      result = client.get_conversation(123, embed: [:threads, :mailboxes])
-
-      expect(result[:id]).to eq(123)
     end
 
     it "raises NotFoundError for missing conversations" do
@@ -230,8 +213,6 @@ RSpec.describe HelpScout::ApiClient do
           .with(body: { tags: ["vip", "billing"] }.to_json)
           .to_return(status: 204, body: "")
 
-        expect(Rails.logger).to receive(:warn).with(/Removed 1 blank tag/)
-
         client.update_tags(123, ["vip", nil, "billing"])
 
         expect(stub).to have_been_requested
@@ -242,8 +223,6 @@ RSpec.describe HelpScout::ApiClient do
           .with(body: { tags: ["vip"] }.to_json)
           .to_return(status: 204, body: "")
 
-        expect(Rails.logger).to receive(:warn).with(/Removed 2 blank tag/)
-
         client.update_tags(123, ["vip", "", "   "])
 
         expect(stub).to have_been_requested
@@ -253,8 +232,6 @@ RSpec.describe HelpScout::ApiClient do
         stub = stub_request(:put, "https://api.helpscout.net/v2/conversations/123/tags")
           .with(body: { tags: ["urgent"] }.to_json)
           .to_return(status: 204, body: "")
-
-        expect(Rails.logger).to receive(:warn).with(/Removed 1 blank tag/)
 
         client.update_tags(123, ["urgent", "   "])
 
@@ -307,38 +284,17 @@ RSpec.describe HelpScout::ApiClient do
 
         expect(stub).to have_been_requested
       end
-
-      it "logs a warning when duplicates are removed" do
-        stub_request(:put, "https://api.helpscout.net/v2/conversations/123/tags")
-          .to_return(status: 204, body: "")
-
-        expect(Rails.logger).to receive(:warn).with(/Removed 1 duplicate tag/)
-
-        client.update_tags(123, ["urgent", "URGENT", "billing"])
-      end
     end
 
     context "when conversation is merged/moved" do
-      it "follows 301 redirect to update tags on new conversation" do
-        # First PUT returns 404
+      it "raises NotFoundError when conversation was merged" do
+        # PUT returns 404 for merged conversation
         stub_request(:put, "https://api.helpscout.net/v2/conversations/123/tags")
           .to_return(status: 404, body: "")
 
-        # GET to resolve new ID returns 301 with Location
-        stub_request(:get, "https://api.helpscout.net/v2/conversations/123")
-          .to_return(
-            status: 301,
-            headers: { "Location" => "https://api.helpscout.net/v2/conversations/456" }
-          )
 
-        # Retry PUT on new ID succeeds
-        retry_stub = stub_request(:put, "https://api.helpscout.net/v2/conversations/456/tags")
-          .to_return(status: 204, body: "")
-
-        result = client.update_tags(123, ["tag1"])
-
-        expect(retry_stub).to have_been_requested
-        expect(result).to eq({})
+        expect { client.update_tags(123, ["tag1"]) }
+          .to raise_error(HelpScout::NotFoundError)
       end
 
       it "raises NotFoundError if conversation cannot be resolved" do
@@ -370,8 +326,8 @@ RSpec.describe HelpScout::ApiClient do
       }.to_json
     end
 
-    it "fetches active unassigned conversations sorted by createdAt asc" do
-      stub = stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=active")
+    it "fetches all unassigned conversations sorted by createdAt asc" do
+      stub = stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
         .to_return(status: 200, body: conversations_response)
 
       result = client.fetch_unassigned_conversations
@@ -381,7 +337,7 @@ RSpec.describe HelpScout::ApiClient do
     end
 
     it "supports pagination" do
-      stub = stub_request(:get, "https://api.helpscout.net/v2/conversations?page=2&pageSize=50&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=active")
+      stub = stub_request(:get, "https://api.helpscout.net/v2/conversations?page=2&pageSize=50&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
         .to_return(status: 200, body: conversations_response)
 
       client.fetch_unassigned_conversations(page: 2, per_page: 50)
@@ -390,7 +346,7 @@ RSpec.describe HelpScout::ApiClient do
     end
 
     it "omits page param when page is 1" do
-      stub = stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=active")
+      stub = stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
         .to_return(status: 200, body: conversations_response)
 
       client.fetch_unassigned_conversations(page: 1)
@@ -399,7 +355,7 @@ RSpec.describe HelpScout::ApiClient do
     end
 
     it "omits pageSize param when per_page is 25" do
-      stub = stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=active")
+      stub = stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
         .to_return(status: 200, body: conversations_response)
 
       client.fetch_unassigned_conversations(per_page: 25)
@@ -427,8 +383,8 @@ RSpec.describe HelpScout::ApiClient do
       result = client.get_customer(456)
 
       expect(result[:id]).to eq(456)
-      expect(result[:firstName]).to eq("John")
-      expect(result[:lastName]).to eq("Doe")
+      expect(result[:first_name]).to eq("John")
+      expect(result[:last_name]).to eq("Doe")
     end
 
     it "raises NotFoundError for missing customer" do
@@ -709,7 +665,7 @@ RSpec.describe HelpScout::ApiClient do
         .to_return(status: 418, body: { error: "I'm a teapot" }.to_json)
 
       expect { client.get_conversation(123) }
-        .to raise_error(HelpScout::Error, /teapot/) do |error|
+        .to raise_error(HelpScout::Error, /Unexpected/) do |error|
           expect(error.status_code).to eq(418)
         end
     end
@@ -766,8 +722,8 @@ RSpec.describe HelpScout::ApiClient do
 
   describe "timeout configuration" do
     it "uses default timeout values from ConnectionFactory" do
-      expect(HelpScout::ConnectionFactory::OPEN_TIMEOUT).to eq(10)
-      expect(HelpScout::ConnectionFactory::READ_TIMEOUT).to eq(30)
+      expect(HelpScout::ConnectionFactory::TIMEOUTS[:open_timeout]).to eq(10)
+      expect(HelpScout::ConnectionFactory::TIMEOUTS[:read_timeout]).to eq(30)
     end
   end
 

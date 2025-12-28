@@ -1,44 +1,13 @@
 # frozen_string_literal: true
 
 module HelpScout
-  # Resource-focused facade for Help Scout Conversations API
-  # Delegates to ApiClient for actual HTTP operations.
-  #
-  # Usage:
-  #
-  #   # Class methods (stateless operations)
-  #   conversations = HelpScout::Conversations.unassigned(page: 1)
-  #   conversation_data = HelpScout::Conversations.get(123)
-  #   HelpScout::Conversations.update_tags(123, ["urgent", "billing"])
-  #
-  #   # Instance methods (for conversation operations - memoizes API calls)
-  #   conversation = HelpScout::Conversations.new(123)
-  #   threads = conversation.threads              # API call (memoized)
-  #   latest = conversation.latest_thread         # No API call - uses cached data
-  #   customer_thread = conversation.latest_customer_thread  # No API call - uses cached data
-  #   agent = conversation.latest_agent_reply     # No API call - uses cached data
-  #   tags = conversation.tags                    # No API call - uses cached data
-  #   customer = conversation.customer            # API call (memoized)
-  #
+  # Resource-focused facade, delegates to ApiClient
   # @see https://developer.helpscout.com/mailbox-api/endpoints/conversations/
   class Conversations
     class << self
-      # Returns active, unassigned conversations sorted by creation date (oldest first).
-      #
-      # @param page [Integer] Page number (default: 1)
-      # @param per_page [Integer] Results per page (default: 25, max: 50)
-      # @return [Array<Hash>] Array of unassigned conversation data
-      def unassigned(page: 1, per_page: 25)
-        response = default_client.fetch_unassigned_conversations(page: page, per_page: per_page)
-        response&.dig(:_embedded, :conversations) || []
-      end
-
-      # Fetch ALL unassigned conversations (paginating through all pages)
-      # Use with caution for large result sets.
-      #
-      # @param per_page [Integer] Results per page (default: 50 for efficiency)
-      # @return [Array<Hash>] Array of all unassigned conversations
-      def get_all_unassigned(per_page: 50)
+      # Fetch unassigned conversations (paginating through all pages)
+      # Use with max_pages for large result sets.
+      def get_all_unassigned(per_page: 25, max_pages: nil)
         all_conversations = []
         page = 1
 
@@ -47,8 +16,8 @@ module HelpScout
           conversations = response&.dig(:_embedded, :conversations) || []
           all_conversations.concat(conversations)
 
-          total_pages = response&.dig(:page, :totalPages) || 1
-          break if page >= total_pages
+          total_pages = response&.dig(:page, :total_pages) || 1
+          break if page >= [total_pages, max_pages].compact.min
 
           page += 1
         end
@@ -56,7 +25,7 @@ module HelpScout
         all_conversations
       end
 
-      # @param embed [Symbol, Array<Symbol>, nil] Default embed :threads
+      # @param embed [Symbol, nil] Default embed :threads
       def get(id, embed: :threads)
         default_client.get_conversation(id, embed: embed)
       end
@@ -68,8 +37,6 @@ module HelpScout
         default_client.update_tags(id, tag_names)
       end
 
-      private
-
       def default_client
         @default_client ||= HelpScout::ApiClient.new
       end
@@ -78,54 +45,60 @@ module HelpScout
     # Instance methods - fetch conversation data once and memoize for multiple operations
     attr_reader :conversation_id
 
-    def initialize(conversation_id, client: HelpScout::ApiClient.new)
+    def initialize(conversation_id)
       @conversation_id = conversation_id
-      @client = client
     end
 
     # Memoized conversation data with embedded threads
     def conversation
-      @conversation ||= @client.get_conversation(@conversation_id, embed: :threads)
+      @conversation ||= self.class.default_client.get_conversation(@conversation_id, embed: :threads)
     end
 
     def customer
       @customer ||= begin
-                      customer_id = conversation.dig(:primaryCustomer, :id)
-                      customer_id.present? ? @client.get_customer(customer_id) : {}
+                      customer_id = conversation.dig(:primary_customer, :id)
+                      customer_id.present? ? self.class.default_client.get_customer(customer_id) : {}
                     end
     end
 
     def threads
       @threads ||= begin
-        embedded = conversation[:_embedded] || {}
-        embedded[:threads] || []
-      end
+                     (conversation.dig(:_embedded, :threads) || [])
+                       .sort_by { |t| Time.parse(t[:created_at]) rescue Time.now.utc }
+                   end
     end
 
     def tags
-      tag_objects = conversation[:tags] || []
-      tag_objects.map { |t| t[:tag] || t[:name] }.compact
+      (conversation[:tags] || []).map { |t| t[:tag] }.compact
     end
 
     def latest_thread
-      threads.first
+      threads.last
+    end
+
+    def customer_waiting_since
+      return nil unless latest_thread.dig(:source, :via) == "customer"
+
+      Time.parse(latest_thread[:created_at])
     end
 
     def latest_customer_thread
-      threads.find { |t| t[:type] == "customer" }
+      threads.reverse_each.find { |t| t.dig(:source, :via) == "customer" }
     end
 
     def latest_agent_reply
-      threads.find { |t| t[:type] == "message" }
+      threads.reverse_each.find { |t| t.dig(:source, :via) == "user" }
     end
 
-    def customer_messages_since_last_agent_reply
+    def unreplied_customer_messages(channel_filter = nil)
       count = 0
 
-      threads.each do |thread|
-        break if thread[:type] == "message"  # Agent reply found
+      threads.reverse_each do |t|
+        break if t.dig(:source, :via) == "user"  # Agent reply found
 
-        count += 1 if thread[:type] == "customer"
+        if t.dig(:source, :via) == "customer"
+          count += 1 if channel_filter.blank? || t.dig(:source, :type) == channel_filter
+        end
       end
 
       count

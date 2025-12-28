@@ -92,7 +92,7 @@ RSpec.describe HelpScout::TokenManager do
       stub_token_request(status: 401, body: { error: "invalid_client" }.to_json)
 
       expect { manager.access_token }
-        .to raise_error(HelpScout::UnauthorizedError, /Failed to obtain/)
+        .to raise_error(HelpScout::UnauthorizedError, /Auth failed/)
     end
 
     it "raises NetworkError on timeout" do
@@ -108,7 +108,7 @@ RSpec.describe HelpScout::TokenManager do
         .to_raise(Faraday::ConnectionFailed.new("Connection refused"))
 
       expect { manager.access_token }
-        .to raise_error(HelpScout::NetworkError, /connection failed/i)
+        .to raise_error(HelpScout::NetworkError, /Token request failed/i)
     end
   end
 
