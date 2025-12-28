@@ -13,19 +13,11 @@ module HelpScout
     MAX_THREADS_TO_INCLUDE = 20 # give the model enough history without blowing up tokens on long tickets
     REQUIRED_RESPONSE_KEYS = %i[priority_tag active_enhancer_tags].freeze
 
-    DIRECTION_MAPPING = {
-      customer: "IN",
-      user: "OUT",
-      message: "OUT",
-      reply: "OUT",
-      note: "OUT"
-    }.with_indifferent_access.freeze
+    IGNORE_THREAD_TYPES = %w[lineitem forwardparent forwardchild].freeze
 
     SENDER_TYPE_MAPPING = {
       customer: "Customer",
-      message: "Agent",
-      reply: "Agent",
-      note: "Internal Note"
+      user: "Agent"
     }.with_indifferent_access.freeze
 
     # @param conversation [Hash] Help Scout conversation data (supports string/symbol keys)
@@ -40,14 +32,12 @@ module HelpScout
 
       current_tags = conversation[:tags]&.join(", ").presence || "None"
 
-      # DEFENSIVE: :type field could be missing on older conversations
       user_prompt = format(USER_TEMPLATE,
              current_time: current_time.utc.strftime("%Y-%m-%d %H:%M UTC (%A)"),
              subject: conversation[:subject],
-             status: conversation[:status],
-             channel: conversation[:type] || "email",
+             channel: conversation[:type] || "email", # DEFENSIVE: :type field could be missing on older conversations
              current_tags: current_tags,
-             threads: format_threads(conversation[:threads], conversation[:type] || "email"))
+             threads: format_threads(conversation[:threads]))
 
       messages = [{ role: "system", content: system_prompt }, { role: "user", content: user_prompt }]
       raw_response = ::Ai::Agents::OpenAiChatAgent.new.chat_json(messages)
@@ -61,17 +51,9 @@ module HelpScout
     private
 
     def normalize_conversation(conversation)
-      conversation.deep_transform_keys! do |key|
-        if key.to_s.start_with?("_")
-          # leave the keys starting with _ as they are
-          key.to_sym
-        else
-          # DEFENSIVE: Help Scout API inconsistency: some endpoints use camelCase others use snake_case
-          key.to_s.camelize(:lower).to_sym
-        end
-      rescue
-        key
-      end
+      # DEFENSIVE: Help Scout API inconsistency: some endpoints use camelCase others use snake_case
+      # Keeps the keys starting with _ as they are eg: _embedded
+      conversation.deep_transform_keys! { |key| key.to_s.underscore.to_sym rescue key }
 
       # DEFENSIVE: Help Scout API inconsistency: tags can be either array of hash objects or strings
       conversation[:tags] = conversation[:tags]&.map { |tag| tag.is_a?(Hash) ? tag[:tag] : tag.to_s } || []
@@ -81,20 +63,19 @@ module HelpScout
       conversation
     end
 
-    def format_threads(threads, channel = "email")
+    def format_threads(threads)
+      threads&.reject! { |t| IGNORE_THREAD_TYPES.include?(t[:type]) }
+        &.sort_by! { |t| Time.parse(t[:created_at]) rescue Time.now.utc }
       return "No messages" if threads.blank?
 
       threads.last(MAX_THREADS_TO_INCLUDE).map do |thread|
-        sender_type = SENDER_TYPE_MAPPING[thread[:type]] || "Unknown"
-        direction_key = thread.dig(:source, :via) || thread[:type]
-        direction = DIRECTION_MAPPING[direction_key] || "IN"
+        sender_type = SENDER_TYPE_MAPPING[thread.dig(:source, :via)] || "Unknown"
 
-        timestamp = thread[:createdAt] || "Unknown time"
-        body = thread[:body] || ""
-        body.gsub(/<[^>]+>/, " ").gsub(/\s+/, " ").strip
-        body = body.length <= MAX_THREAD_CONTENT_LENGTH ? body : body[0, MAX_THREAD_CONTENT_LENGTH] + "... [truncated]"
+        timestamp = thread[:created_at] || "Unknown time"
+        content = (thread[:body] || "").gsub(/<[^>]+>/, " ").squish
+        body = content.truncate(MAX_THREAD_CONTENT_LENGTH, separator: /\s/, omission: "... [truncated]")
 
-        "#{sender_type} (#{direction}) | #{channel} | #{timestamp}\n#{body}"
+        "#{sender_type} | #{timestamp}\n#{body}"
       end.join("\n\n")
     end
 
@@ -102,7 +83,7 @@ module HelpScout
       cleaned = raw_response&.to_s&.strip || ""
       # DEFENSIVE: LLM sometimes wraps JSON in markdown code fences despite explicit instructions not to.
       cleaned = cleaned.gsub(/\A```(?:json)?\s*/, "").gsub(/\s*```\z/, "").strip
-      parsed = JSON.parse(cleaned, symbolize_names: true)
+      parsed = JSON.parse(cleaned, symbolize_names: true).deep_transform_keys { |key| key.to_s.underscore.to_sym }
 
       raise ParseError, "Response must be a JSON object with required keys" unless parsed.is_a?(Hash)
 

@@ -61,7 +61,6 @@ module HelpScout
 
       ## Conversation Details
       Subject: %{subject}
-      Status: %{status}
       Channel: %{channel}
       Current Tags: %{current_tags}
 

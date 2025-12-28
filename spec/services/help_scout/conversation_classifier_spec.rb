@@ -274,7 +274,7 @@ RSpec.describe HelpScout::ConversationClassifier do
         .with { |req|
           body = JSON.parse(req.body)
           content = body["messages"][1]["content"]
-          content.include?("Customer (IN)") && content.include?("Agent (OUT)")
+          content.include?("Customer") && content.include?("Agent")
         }
     end
 
