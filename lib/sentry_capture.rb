@@ -1,4 +1,4 @@
-# app/lib/logging.rb
+# app/lib/sentry_capture.rb
 module SentryCapture
   extend ActiveSupport::Concern
 
