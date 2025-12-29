@@ -5,10 +5,15 @@ require_relative "../../../lib/help_scout/error"
 module HelpScout
   class ResponseHandler
     include ::Logging
+    include ::Parsing
     include ::SentryCapture
 
-    RETRY_AFTER_HEADER = "X-RateLimit-Retry-After".freeze
-    REMAINING_MINUTE_HEADER = "X-RateLimit-Remaining-Minute".freeze
+    HEADERS = {
+      retry_after: "X-RateLimit-Retry-After",
+      remaining: "X-RateLimit-Remaining-Minute"
+    }.freeze
+
+    SUCCESS_STATUSES = [200, 201, 204].freeze
 
     ERROR_MAPPING = {
       301 => { class: NotFoundError, message: "Resource moved permanently" },
@@ -29,51 +34,72 @@ module HelpScout
 
     def handle(response, context: {})
       body = parse_body(response.body)
+      return body if response.status.in?(SUCCESS_STATUSES)
 
-      case response.status
-      when 200, 201, 204
-        body
-      when 429
-        retry_after = response.headers[RETRY_AFTER_HEADER]&.to_i
-        remaining = response.headers[REMAINING_MINUTE_HEADER]
-        log_message(:warn, "Rate limited. Retry after: #{retry_after}s, remaining: #{remaining}", context)
+      handle_rate_limit!(response, body, context) if response.status == 429
 
-        raise RateLimitError.new("Help Scout API rate limit exceeded",
-                                 retry_after: retry_after, status_code: 429, log_ref: body[:log_ref])
-      else
-        mapping = ERROR_MAPPING[response.status]
-        unless mapping.present?
-          raise Error.new("Unexpected status #{response.status}", status_code: response.status, log_ref: body[:log_ref])
-        end
-
-        error_message = build_error_message(body, mapping[:message])
-        log_message(mapping[:log_level], error_message, context) if mapping[:log_level]
-
-        error = mapping[:class].new("Help Scout: #{error_message}", status_code: response.status, log_ref: body[:log_ref])
-        capture_exception(error, context) if mapping[:capture]
-        raise error
+      mapping = ERROR_MAPPING.fetch(response.status) do
+        raise Error.new("Unexpected status #{response.status}",
+                        status_code: response.status, log_ref: body[:log_ref])
       end
+
+      raise_mapped_error(mapping, response.status, body, context)
     end
 
     private
 
-    def parse_body(body)
-      return {} if body.to_s.strip.empty?
+    # This ensures plain text error pages don't prevent proper error handling
+    # we still raise the appropriate error based on status code.
+    def parse_body(raw_body)
+      return {} if raw_body.blank?
 
-      JSON.parse(body, symbolize_names: true)
-          .deep_transform_keys { |k| k.to_s.underscore.to_sym }
+      standardize_json(raw_body)
     rescue JSON::ParserError => e
       log_message(:warn, "Failed to parse response JSON: #{e.message}")
       {}
     end
 
+    def handle_rate_limit!(response, body, context)
+      retry_after = response.headers[HEADERS[:retry_after]]&.to_i
+      remaining = response.headers[HEADERS[:remaining]]
+
+      message = "Rate limited. Retry after: #{retry_after}s, remaining: #{remaining}"
+      log_message(:warn, message, context)
+
+      raise RateLimitError.new(
+        "Help Scout API rate limit exceeded",
+        retry_after: retry_after,
+        status_code: 429,
+        log_ref: body[:log_ref]
+      )
+    end
+
+    def raise_mapped_error(mapping, status, body, context)
+      error_message = build_error_message(body, mapping[:message])
+      log_message(mapping[:log_level], error_message, context) if mapping[:log_level]
+
+      error = mapping[:class].new("Help Scout: #{error_message}", status_code: status, log_ref: body[:log_ref])
+      capture_exception(error, context) if mapping[:capture]
+      raise error
+    end
+
     # Help Scout can return structured error responses with an _embedded.errors array or simple errors
     def build_error_message(body, default)
-      if (errors = body.dig(:_embedded, :errors)).is_a?(Array)
-        errors.map { |e| [e[:path], e[:message], e[:rejected_value] && "(value: #{e[:rejected_value]})"].compact.join(" ") }.join("; ")
+      errors = body.dig(:_embedded, :errors)
+
+      if errors.is_a?(Array)
+        errors.map { |e| format_error_item(e) }.join("; ")
       else
         body[:message] || body[:error] || default
       end
+    end
+
+    def format_error_item(error)
+      [
+        error[:path],
+        error[:message],
+        error[:rejected_value] ? "(value: #{error[:rejected_value]})" : nil
+      ].compact.join(" ")
     end
   end
 end

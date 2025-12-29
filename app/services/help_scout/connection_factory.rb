@@ -15,7 +15,7 @@ module HelpScout
       interval: (ENV["RAILS_ENV"] == "test" ? 0.01 : 0.5),
       interval_randomness: 0.5,
       backoff_factor: 2, # Exponential backoff
-      retry_statuses: [408, 502, 503, 504], # Note: 429 (rate limit) is intentionally NOT retried
+      retry_statuses: [408, 502, 503, 504], # Note: 429 is intentionally not retried
       exceptions: [Faraday::TimeoutError, Faraday::ConnectionFailed, Faraday::RetriableResponse]
     }.freeze
 
@@ -29,7 +29,6 @@ module HelpScout
 
     private
 
-    # Callback invoked before each retry (for observability)
     def on_retry(retry_info)
       # Extract variables directly from the hash
       retry_info => { env:, retry_count:, exception: }

@@ -273,7 +273,7 @@ namespace :help_scout do
         threads = conversation.threads
         puts "   ✓ Retrieved #{threads.size} threads"
         
-        latest_thread = conversation.latest_thread
+        latest_thread = conversation.threads.last
         if latest_thread
           puts "   ✓ Latest thread: type=#{latest_thread[:type]}, created=#{latest_thread[:created_at]}"
         else

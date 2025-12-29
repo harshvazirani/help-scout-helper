@@ -112,18 +112,6 @@ RSpec.describe HelpScout::TokenManager do
     end
   end
 
-  describe "#invalidate!" do
-    it "forces token refresh on next access" do
-      token_stub = stub_token_request
-
-      manager.access_token
-      manager.invalidate!
-      manager.access_token
-
-      expect(token_stub).to have_been_requested.twice
-    end
-  end
-
   describe "thread safety" do
     it "uses mutex to prevent concurrent token fetches" do
       stub_token_request

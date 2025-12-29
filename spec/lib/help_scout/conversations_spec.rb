@@ -266,24 +266,6 @@ RSpec.describe HelpScout::Conversations do
       end
     end
 
-    describe "#latest_thread" do
-      it "returns the last thread" do
-        thread = conversation.latest_thread
-
-        expect(thread[:id]).to eq(3)
-        expect(thread[:type]).to eq("customer")
-      end
-
-      it "returns nil when no threads" do
-        allow(mock_client).to receive(:get_conversation)
-          .with(456, embed: :threads)
-          .and_return({ _embedded: { threads: [] } })
-
-        conv = described_class.new(456)
-        expect(conv.latest_thread).to be_nil
-      end
-    end
-
     describe "#latest_customer_thread" do
       it "returns the latest customer thread" do
         thread = conversation.latest_customer_thread
@@ -423,7 +405,7 @@ RSpec.describe HelpScout::Conversations do
     describe "memoization efficiency" do
       it "fetches conversation data only once for multiple operations" do
         conversation.threads
-        conversation.latest_thread
+        conversation.threads.last
         conversation.latest_customer_thread
         conversation.latest_agent_reply
         conversation.unreplied_customer_messages

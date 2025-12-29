@@ -20,8 +20,6 @@ module HelpScout
     end
 
     # Handles 301 redirects for merged/moved conversations
-    # @param embed [Symbol, nil] Optional embed (e.g., :threads)
-    # @return [Hash] Conversation data with optional embedded threads
     def get_conversation(conversation_id, embed: nil)
       path = "conversations/#{conversation_id}"
       path += "?embed=#{embed}" if embed.present?
@@ -34,17 +32,15 @@ module HelpScout
 
     # Note: This REPLACES all existing tags with the provided list.
     # Note: We intentionally do NOT retry on 404 for merged/moved conversations.
-    #
-    # @param tag_names [Array<String>] Array of tag names to set (empty array removes all tags)
-    # @return [Hash] Response data (empty on success)
     def update_tags(conversation_id, tag_names)
-      raise ArgumentError, "tag_names is required (use empty array to remove all tags)" if tag_names.nil?
-      raise ArgumentError, "tag_names must be an array, got #{tag_names.class}" unless tag_names.respond_to?(:each)
+      raise ArgumentError, "tag_names is required (empty array removes all tags)" if tag_names.nil?
+      raise ArgumentError, "tag_names must be an array" unless tag_names.respond_to?(:each)
 
       sanitized_tags = tag_names.map { |t| t.to_s.strip }.reject(&:empty?).uniq(&:downcase)
       context = { conversation_id: conversation_id, operation: "update_tags", tag_count: sanitized_tags.size }
 
-      response = execute_request(:put, "conversations/#{conversation_id}/tags", { tags: sanitized_tags })
+      path = "conversations/#{conversation_id}/tags"
+      response = execute_request(:put, path, { tags: sanitized_tags })
       response_handler.handle(response, context: context)
     end
 
@@ -80,7 +76,6 @@ module HelpScout
     def execute_request(method, path, body = nil, retry_on_401: true)
       token = self.class.token_manager.access_token
 
-      # HTTP headers use string keys (external protocol data, not parsed JSON)
       response = @connection.public_send(method, path) do |req|
         req.headers["Authorization"] = "Bearer #{token}"
         req.headers["Accept"] = "application/json"
@@ -114,12 +109,11 @@ module HelpScout
     end
 
     def follow_redirect(response, embed: nil)
-      # HTTP headers use string keys (external protocol data, not parsed JSON)
       new_location = response.headers["Location"]
       return response unless new_location
 
       match = new_location.match(%r{/conversations/(\d+)})
-      new_id = match[1] if match
+      new_id = match&.[](1)
       return response unless new_id
 
       log_message(:info, "Following redirect to conversation #{new_id}")

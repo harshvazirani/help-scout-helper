@@ -4,6 +4,8 @@ module HelpScout
   # Resource-focused facade, delegates to ApiClient
   # @see https://developer.helpscout.com/mailbox-api/endpoints/conversations/
   class Conversations
+    IGNORE_THREAD_TYPES = %w[lineitem forwardparent forwardchild].freeze
+
     class << self
       # Fetch unassigned conversations (paginating through all pages)
       # Use with max_pages for large result sets.
@@ -64,6 +66,7 @@ module HelpScout
     def threads
       @threads ||= begin
                      (conversation.dig(:_embedded, :threads) || [])
+                       .reject { |t| IGNORE_THREAD_TYPES.include?(t[:type]) }
                        .sort_by { |t| Time.parse(t[:created_at]) rescue Time.now.utc }
                    end
     end
@@ -72,14 +75,10 @@ module HelpScout
       (conversation[:tags] || []).map { |t| t[:tag] }.compact
     end
 
-    def latest_thread
-      threads.last
-    end
+    def customer_waiting_since # Intentionally avoiding the :customer_waiting_since field help scout returns
+      return nil unless threads.last&.dig(:source, :via) == "customer"
 
-    def customer_waiting_since
-      return nil unless latest_thread.dig(:source, :via) == "customer"
-
-      Time.parse(latest_thread[:created_at])
+      Time.parse(threads.last[:created_at])
     end
 
     def latest_customer_thread
