@@ -8,138 +8,97 @@ module HelpScout
     include TagConstants
     include ClassificationPrompt
     include ::Logging
+    include ::Parsing
 
-    MAX_THREAD_CONTENT_LENGTH = 8000 # well below context window while still giving enough detail for classification
-    MAX_THREADS_TO_INCLUDE = 20 # give the model enough history without blowing up tokens on long tickets
-    REQUIRED_RESPONSE_KEYS = %i[priority_tag active_enhancer_tags].freeze
+    MAX_THREAD_CONTENT_LENGTH = 8000 # well below context window while still giving enough detail
+    MAX_THREADS_TO_INCLUDE = 20 # enough history without blowing up tokens on long tickets
 
-    IGNORE_THREAD_TYPES = %w[lineitem forwardparent forwardchild].freeze
+    REQUIRED_KEYS = [:priority_tag, :active_enhancer_tags].freeze
+    ENHANCERS_KEY = :active_enhancer_tags.freeze
+    SENDER_TYPE_MAPPING = { customer: "Customer", user: "Agent" }.with_indifferent_access.freeze
 
-    SENDER_TYPE_MAPPING = {
-      customer: "Customer",
-      user: "Agent"
-    }.with_indifferent_access.freeze
-
-    # @param conversation [Hash] Help Scout conversation data (supports string/symbol keys)
-    # @param current_time [Time] Reference time for evaluating deadlines (defaults to Time.current)
-    # @return [Hash] Classification result with :priority_tag, :enhancer_tags_to_add, :enhancer_tags_to_remove, :confidence, :notes
-    def classify(conversation, current_time: Time.current)
+    def classify(conversation)
       conversation = normalize_conversation(conversation)
 
       system_prompt = format(SYSTEM_TEMPLATE,
                              priority_tags: formatted_priority_tags,
-                             enhancer_tags: formatted_enhancer_tags)
+                             enhancer_tags: formatted_llm_enhancer_tags)
 
       current_tags = conversation[:tags]&.join(", ").presence || "None"
+      current_time = Time.current.utc.strftime("%Y-%m-%d %H:%M UTC (%A)")
 
       user_prompt = format(USER_TEMPLATE,
-             current_time: current_time.utc.strftime("%Y-%m-%d %H:%M UTC (%A)"),
-             subject: conversation[:subject],
-             channel: conversation[:type] || "email", # DEFENSIVE: :type field could be missing on older conversations
-             current_tags: current_tags,
-             threads: format_threads(conversation[:threads]))
+                           current_time: current_time,
+                           subject: conversation[:subject],
+                           channel: conversation[:type] || "email",
+                           current_tags: current_tags,
+                           threads: format_threads(conversation[:threads]))
 
-      messages = [{ role: "system", content: system_prompt }, { role: "user", content: user_prompt }]
+      messages = [{ role: "system", content: system_prompt },
+                  { role: "user", content: user_prompt }]
+
       raw_response = ::Ai::Agents::OpenAiChatAgent.new.chat_json(messages)
-      parse_response(raw_response, conversation[:tags])
+
+      parse_response(raw_response)
     rescue Ai::Agents::OpenAiChatAgent::AgentError, ParseError => e
-      # DEFENSIVE: LLM failures should not crash the webhook.
-      log_message(:warn, "Classification failed: #{e.message}")
-      {}
+      log_message(:error, "Classification failed: #{e.message}")
+      raise ClassificationError, "Classification failed: #{e.message}"
     end
 
     private
 
+    # Normalize conversation to handle Help Scout API inconsistencies
     def normalize_conversation(conversation)
-      # DEFENSIVE: Help Scout API inconsistency: some endpoints use camelCase others use snake_case
-      # Keeps the keys starting with _ as they are eg: _embedded
       conversation.deep_transform_keys! { |key| key.to_s.underscore.to_sym rescue key }
-
-      # DEFENSIVE: Help Scout API inconsistency: tags can be either array of hash objects or strings
-      conversation[:tags] = conversation[:tags]&.map { |tag| tag.is_a?(Hash) ? tag[:tag] : tag.to_s } || []
-
-      # DEFENSIVE: Help Scout API returns threads in different locations depending on embed param
+      conversation[:tags] = Array(conversation[:tags]).map { |t| t.is_a?(Hash) ? t[:tag] : t.to_s }
       conversation[:threads] = conversation.dig(:_embedded, :threads) || conversation[:threads] || []
       conversation
     end
 
     def format_threads(threads)
-      threads&.reject! { |t| IGNORE_THREAD_TYPES.include?(t[:type]) }
-        &.sort_by! { |t| Time.parse(t[:created_at]) rescue Time.now.utc }
       return "No messages" if threads.blank?
 
-      threads.last(MAX_THREADS_TO_INCLUDE).map do |thread|
-        sender_type = SENDER_TYPE_MAPPING[thread.dig(:source, :via)] || "Unknown"
-
-        timestamp = thread[:created_at] || "Unknown time"
-        content = (thread[:body] || "").gsub(/<[^>]+>/, " ").squish
-        body = content.truncate(MAX_THREAD_CONTENT_LENGTH, separator: /\s/, omission: "... [truncated]")
-
-        "#{sender_type} | #{timestamp}\n#{body}"
-      end.join("\n\n")
+      threads.sort_by { |t| Time.parse(t[:created_at]) rescue Time.now.utc }
+             .last(MAX_THREADS_TO_INCLUDE)
+             .map { |thread| format_single_thread(thread) }
+             .join("\n\n")
     end
 
-    def parse_response(raw_response, current_tags)
-      cleaned = raw_response&.to_s&.strip || ""
-      # DEFENSIVE: LLM sometimes wraps JSON in markdown code fences despite explicit instructions not to.
-      cleaned = cleaned.gsub(/\A```(?:json)?\s*/, "").gsub(/\s*```\z/, "").strip
-      parsed = JSON.parse(cleaned, symbolize_names: true).deep_transform_keys { |key| key.to_s.underscore.to_sym }
+    def format_single_thread(thread)
+      sender = SENDER_TYPE_MAPPING[thread.dig(:source, :via)] || "Unknown"
+      timestamp = thread[:created_at] || "Unknown time"
+      # Remove HTML tags
+      content = thread[:body].to_s.gsub(/<[^>]+>/, " ")
+      body = content.squish.truncate(
+        MAX_THREAD_CONTENT_LENGTH,
+        separator: /\s/,
+        omission: "... [truncated]"
+      )
 
-      raise ParseError, "Response must be a JSON object with required keys" unless parsed.is_a?(Hash)
+      "#{sender} | #{timestamp}\n#{body}"
+    end
 
-      missing = REQUIRED_RESPONSE_KEYS - parsed.keys
-      raise ParseError, "Missing required keys: #{missing.map(&:to_s).join(', ')}" unless missing.empty?
+    # Handles malformed responses, invalid tags, and deterministic enhancers
+    def parse_response(raw_response)
+      cleaned = raw_response.to_s.gsub(/\A```(?:json)?|```\z/, "").strip
+      payload = standardize_json(cleaned)
 
-      priority_tag = validate_priority_tag(parsed[:priority_tag])
-      priority_tag = DEFAULT_PRIORITY_TAG if priority_tag.blank?
+      missing_keys = REQUIRED_KEYS - payload.keys
+      raise ParseError, "Missing required keys: #{missing_keys.join(', ')}" if missing_keys.any?
+      raise ParseError, "#{ENHANCERS_KEY} must be an array" unless payload[ENHANCERS_KEY].is_a?(Array)
 
-      active_enhancers = validate_enhancer_tags(parsed[:active_enhancer_tags])
-      confidence = parsed[:confidence]&.to_f&.clamp(0.0, 1.0) || 0.0 # DEFENSIVE against LLM response
-      sanitized_notes = parsed[:notes]&.to_s&.strip&.slice(0, 500) # DEFENSIVE against LLM response
-
-      current_enhancer_tags = current_tags&.filter_map do |tag|
-        canonical = canonical_enhancer_tag(tag)
-        # we manage deterministic enhancers separately
-        canonical unless canonical.blank? || DETERMINISTIC_ENHANCERS.include?(canonical)
-      end&.uniq || []
-
-      # Compute diff: Ruby handles this reliably (LLMs are bad at diffing)
-      tags_to_add = active_enhancers - current_enhancer_tags
-      tags_to_remove = current_enhancer_tags - active_enhancers
+      enhancer_tags = payload[:active_enhancer_tags] || []
+      enhancer_tags = enhancer_tags.map { |t| canonical_llm_enhancer_tag(t) }.compact.uniq
+      priority_tag = canonical_priority_tag(payload[:priority_tag])
 
       {
-        priority_tag: priority_tag,
-        enhancer_tags_to_add: tags_to_add,
-        enhancer_tags_to_remove: tags_to_remove,
-        confidence: confidence,
-        notes: sanitized_notes
+        priority_tag: priority_tag || DEFAULT_PRIORITY_TAG,
+        suggested_enhancers: enhancer_tags,
+        confidence: payload[:confidence].to_f.clamp(0.0, 1.0),
+        notes: payload[:notes].to_s.strip.truncate(500)
       }
     rescue JSON::ParserError => e
-      raise ParseError, "Invalid JSON: #{e.message}"
-    end
-
-    def validate_priority_tag(tag)
-      return nil if tag.blank?
-
-      # DEFENSIVE: LLM may hallucinate a priority tag not in our defined list.
-      canonical = canonical_priority_tag(tag)
-      return canonical if canonical.present?
-
-      log_message(:warn, "Unknown priority tag: #{tag.inspect}")
-      nil
-    end
-
-    def validate_enhancer_tags(tags)
-      raise ParseError, "active_enhancer_tags must be an array" unless tags.is_a?(Array)
-
-      # DEFENSIVE: LLM may hallucinate enhancer tags or return deterministic ones
-      valid, invalid = tags.reject(&:blank?).map { |t| [t, canonical_enhancer_tag(t)] }
-                           .partition { |_, canonical| canonical.present? && !DETERMINISTIC_ENHANCERS.include?(canonical) }
-
-      # DEFENSIVE: LLM hallucinations logged but don't crash classification.
-      log_message(:warn, "Dropped unknown enhancer tags: #{invalid.map(&:first).inspect}") if invalid.any?
-
-      valid.map { |_, canonical| canonical }.uniq
+      raise ParseError, "LLM Response Validation Failed: #{e.message}"
     end
   end
 end

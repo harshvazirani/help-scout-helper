@@ -109,21 +109,6 @@ RSpec.describe HelpScout::TagConstants do
     end
   end
 
-  describe ".managed_tag?" do
-    it "returns true for priority tags" do
-      expect(described_class.managed_tag?("priority 8 general")).to be true
-    end
-
-    it "returns true for enhancer tags" do
-      expect(described_class.managed_tag?("priority enhancer vip")).to be true
-    end
-
-    it "returns false for unmanaged tags" do
-      expect(described_class.managed_tag?("custom-tag")).to be false
-      expect(described_class.managed_tag?("billing-issue")).to be false
-    end
-  end
-
   describe ".canonical_priority_tag" do
     it "returns canonical form for valid tags" do
       expect(described_class.canonical_priority_tag("PRIORITY 8 GENERAL")).to eq("priority 8 general")
@@ -146,27 +131,9 @@ RSpec.describe HelpScout::TagConstants do
     end
   end
 
-  describe ".canonical_tag" do
-    it "returns canonical form for priority tags" do
-      expect(described_class.canonical_tag("PRIORITY 8 GENERAL")).to eq("priority 8 general")
-    end
-
-    it "returns canonical form for enhancer tags" do
-      expect(described_class.canonical_tag("PRIORITY ENHANCER VIP")).to eq("priority enhancer vip")
-    end
-
-    it "returns nil for unknown tags" do
-      expect(described_class.canonical_tag("unknown")).to be_nil
-    end
-  end
-
   describe ".normalize_tag" do
     it "lowercases and strips whitespace" do
       expect(described_class.normalize_tag("  PRIORITY 8 GENERAL  ")).to eq("priority 8 general")
-    end
-
-    it "handles nil gracefully" do
-      expect(described_class.normalize_tag(nil)).to eq("")
     end
 
     it "removes unicode dashes so historical tag variants still match" do
@@ -209,9 +176,9 @@ RSpec.describe HelpScout::TagConstants do
     end
   end
 
-  describe ".formatted_enhancer_tags" do
+  describe ".formatted_llm_enhancer_tags" do
     it "returns formatted list with descriptions and severity grouping" do
-      result = described_class.formatted_enhancer_tags
+      result = described_class.formatted_llm_enhancer_tags
 
       expect(result).to include("**RED enhancers (high severity):**")
       expect(result).to include("**YELLOW enhancers (medium severity):**")
@@ -220,14 +187,14 @@ RSpec.describe HelpScout::TagConstants do
     end
 
     it "excludes deterministic enhancers" do
-      result = described_class.formatted_enhancer_tags
+      result = described_class.formatted_llm_enhancer_tags
 
       expect(result).not_to include("priority enhancer 1+ day old")
       expect(result).not_to include("priority enhancer multiple emails")
     end
 
     it "includes non-deterministic enhancers with severity headers" do
-      result = described_class.formatted_enhancer_tags
+      result = described_class.formatted_llm_enhancer_tags
       lines = result.split("\n")
 
       # 10 total enhancers - 2 deterministic = 8 tags + 2 severity headers = 10 lines

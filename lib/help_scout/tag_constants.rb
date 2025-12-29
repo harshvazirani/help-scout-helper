@@ -4,11 +4,15 @@ module HelpScout
   module TagConstants
     extend self
 
-    # Immutable value objects for tag definitions (Ruby 3.2+)
+    # Immutable value objects for tag definitions
     PriorityTag = Data.define(:name, :description)
     EnhancerTag = Data.define(:name, :description, :severity)
 
-    # Priority tags (ordered by urgency: 1 = most urgent, 12 = least urgent)
+    SEVERITY_HEADERS = {
+      red: "**RED enhancers (high severity):**",
+      yellow: "**YELLOW enhancers (medium severity):**"
+    }.freeze
+
     PRIORITY_TAG_DEFINITIONS = [
       PriorityTag.new(
         name: "priority 1 current / impending legal crisis",
@@ -60,8 +64,7 @@ module HelpScout
       )
     ].freeze
 
-    # Enhancer tags with severity (:red = high, :yellow = medium)
-    ENHANCER_TAG_DEFINITIONS = [
+    LLM_ENHANCER_TAG_DEFINITIONS = [
       # RED - High severity
       EnhancerTag.new(
         name: "priority enhancer time sensitive",
@@ -95,11 +98,6 @@ module HelpScout
         severity: :yellow
       ),
       EnhancerTag.new(
-        name: "priority enhancer multiple emails",
-        description: "Customer has sent multiple emails (computed automatically, do not output).",
-        severity: :yellow
-      ),
-      EnhancerTag.new(
         name: "priority enhancer canned response",
         description: "Standard FAQ answer applies directly, no nuance needed.",
         severity: :yellow
@@ -108,70 +106,50 @@ module HelpScout
         name: "priority enhancer request info",
         description: "Cannot proceed without missing info from customer (jurisdiction, entity type, etc.).",
         severity: :yellow
-      ),
-      EnhancerTag.new(
-        name: "priority enhancer 1+ day old",
-        description: "Ticket is over 1 day old (computed automatically, do not output).",
-        severity: :yellow
       )
     ].freeze
 
-    # Derived tag name lists
+    ENHANCER_1_DAY_OLD = "priority enhancer 1+ day old".freeze
+    ENHANCER_MULTIPLE_EMAILS = "priority enhancer multiple emails".freeze
+    # Computed from thread metadata
+    DETERMINISTIC_ENHANCERS = [ENHANCER_1_DAY_OLD, ENHANCER_MULTIPLE_EMAILS].freeze
+
     PRIORITY_TAGS = PRIORITY_TAG_DEFINITIONS.map(&:name).freeze
-    ENHANCER_TAGS = ENHANCER_TAG_DEFINITIONS.map(&:name).freeze
+    LLM_ENHANCERS = LLM_ENHANCER_TAG_DEFINITIONS.map(&:name).freeze
+    ENHANCER_TAGS = (LLM_ENHANCERS + DETERMINISTIC_ENHANCERS).freeze
     MANAGED_TAGS = (PRIORITY_TAGS + ENHANCER_TAGS).freeze
 
-    # Default fallback priority when LLM fails or returns invalid output
+    # Default fallback priority
     DEFAULT_PRIORITY_TAG = "priority 8 general"
 
-    # Deterministic enhancers (computed from thread metadata, not LLM)
-    DETERMINISTIC_ENHANCERS = [
-      "priority enhancer 1+ day old",
-      "priority enhancer multiple emails"
-    ].freeze
-
     def priority_tag?(tag)
-      tag_in_list?(tag, PRIORITY_TAGS)
+      canonical_priority_tag(tag).present?
     end
 
     def enhancer_tag?(tag)
-      tag_in_list?(tag, ENHANCER_TAGS)
+      canonical_enhancer_tag(tag).present?
     end
 
     def managed_tag?(tag)
-      tag_in_list?(tag, PRIORITY_TAGS + ENHANCER_TAGS)
-    end
-
-    def tag_in_list?(tag, list)
-      normalized = normalize_tag(tag)
-      list.any? { |t| normalize_tag(t) == normalized }
-    end
-
-    def find_in_list(tag, list)
-      normalized = normalize_tag(tag)
-      list.find { |t| normalize_tag(t) == normalized }
+      priority_tag?(tag) || enhancer_tag?(tag)
     end
 
     def canonical_priority_tag(tag)
-      find_in_list(tag, PRIORITY_TAGS)
+      find_canonical(tag, PRIORITY_TAGS)
     end
 
     def canonical_enhancer_tag(tag)
-      find_in_list(tag, ENHANCER_TAGS)
+      find_canonical(tag, ENHANCER_TAGS)
     end
 
-    def canonical_tag(tag)
-      find_in_list(tag, PRIORITY_TAGS + ENHANCER_TAGS)
+    def canonical_llm_enhancer_tag(tag)
+      find_canonical(tag, LLM_ENHANCERS)
     end
 
     # Normalize tag for comparison (lowercase, strip whitespace, remove unicode dashes)
+    # guard against historical em/en dash variants
     def normalize_tag(tag)
-      tag.to_s
-         .tr("—", " ") # guard against historical em/en dash variants
-         .tr("-", " ")
-         .downcase
-         .gsub(/\s+/, " ")
-         .strip
+      tag.to_s.gsub(/[—-]/, " ").downcase.squish.presence
     end
 
     def tags_equal?(tag1, tag2)
@@ -181,7 +159,6 @@ module HelpScout
       normalize_tag(tag1) == normalize_tag(tag2)
     end
 
-    # Extract priority number from a priority tag (e.g., "priority 1 ..." => 1)
     def priority_number(tag)
       return nil unless priority_tag?(tag)
 
@@ -196,17 +173,20 @@ module HelpScout
       end.join("\n")
     end
 
-    # Format enhancer tags as bullet list with descriptions for prompts (excludes deterministic ones)
-    def formatted_enhancer_tags
-      ENHANCER_TAG_DEFINITIONS
-        .reject { |tag| DETERMINISTIC_ENHANCERS.include?(tag.name) }
+    # Format llm enhancer tags as bullet list with descriptions for prompts
+    def formatted_llm_enhancer_tags
+      LLM_ENHANCER_TAG_DEFINITIONS
         .group_by(&:severity)
-        .sort_by { |severity, _| severity == :red ? 0 : 1 }
+        .slice(:red, :yellow) # Explicitly pick and order if keys are known
         .flat_map do |severity, tags|
-        header = severity == :red ? "**RED enhancers (high severity):**" : "**YELLOW enhancers (medium severity):**"
-        [header] + tags.map { |tag| "- `#{tag.name}`: #{tag.description}" }
-      end
-        .join("\n")
+        [SEVERITY_HEADERS[severity]] + tags.map { |t| "- `#{t.name}`: #{t.description}" }
+      end.join("\n")
+    end
+
+    # Find canonical form of a tag in the given list
+    def find_canonical(tag, list)
+      normalized = normalize_tag(tag)
+      list.find { |t| normalize_tag(t) == normalized }
     end
   end
 end

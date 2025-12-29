@@ -32,12 +32,11 @@ RSpec.describe HelpScout::ConversationClassifier do
     context "with a valid LLM response" do
       before { stub_openai_response(valid_llm_response) }
 
-      it "returns parsed classification result with enhancers to add" do
+      it "returns parsed classification result with suggested enhancers" do
         result = classifier.classify(conversation_symbol_keys)
 
         expect(result[:priority_tag]).to eq("priority 5 incorporation pre-sales")
-        expect(result[:enhancer_tags_to_add]).to include("priority enhancer time sensitive")
-        expect(result[:enhancer_tags_to_remove]).to eq([])
+        expect(result[:suggested_enhancers]).to include("priority enhancer time sensitive")
         expect(result[:confidence]).to eq(0.92)
         expect(result[:notes]).to be_present
       end
@@ -62,31 +61,19 @@ RSpec.describe HelpScout::ConversationClassifier do
               messages[1]["content"].include?("Delaware C-Corp")
           }
       end
-
-      it "accepts custom current_time parameter" do
-        frozen_time = Time.utc(2025, 12, 25, 10, 30)
-        classifier.classify(conversation_symbol_keys, current_time: frozen_time)
-
-        expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
-          .with { |req|
-            body = JSON.parse(req.body)
-            body["messages"][1]["content"].include?("2025-12-25 10:30 UTC (Thursday)")
-          }
-      end
     end
 
     context "with no enhancers in response" do
       before { stub_openai_response(llm_fixtures["no_enhancers"].to_json) }
 
-      it "returns empty add/remove arrays when no enhancers active" do
+      it "returns empty array when no enhancers active" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:enhancer_tags_to_add]).to eq([])
-        expect(result[:enhancer_tags_to_remove]).to eq([])
+        expect(result[:suggested_enhancers]).to eq([])
       end
     end
 
-    context "diff logic - computing add/remove from active tags" do
+    context "with existing tags" do
       let(:conversation_with_existing_tags) do
         conv = conversation_symbol_keys.dup
         conv[:tags] = [
@@ -98,29 +85,16 @@ RSpec.describe HelpScout::ConversationClassifier do
 
       before { stub_openai_response(llm_fixtures["valid_classification"].to_json) }
 
-      it "computes tags to add (new in active, not in current)" do
+      it "returns all active enhancers from LLM" do
         # LLM says active: ["time sensitive"]
-        # Current tags: ["customer worried", "request info"]
-        # Expected to add: ["time sensitive"]
+        # Returns all active tags regardless of current tags
         result = classifier.classify(conversation_with_existing_tags)
 
-        expect(result[:enhancer_tags_to_add]).to eq(["priority enhancer time sensitive"])
-      end
-
-      it "computes tags to remove (in current, not in active)" do
-        # LLM says active: ["time sensitive"]
-        # Current tags: ["customer worried", "request info"]
-        # Expected to remove: ["customer worried", "request info"]
-        result = classifier.classify(conversation_with_existing_tags)
-
-        expect(result[:enhancer_tags_to_remove]).to contain_exactly(
-          "priority enhancer customer worried",
-          "priority enhancer request info"
-        )
+        expect(result[:suggested_enhancers]).to eq(["priority enhancer time sensitive"])
       end
     end
 
-    context "diff logic - preserving existing tags that are still active" do
+    context "when existing tags match active tags" do
       let(:conversation_with_existing_tags) do
         conv = conversation_symbol_keys.dup
         conv[:tags] = [
@@ -131,15 +105,13 @@ RSpec.describe HelpScout::ConversationClassifier do
 
       before { stub_openai_response(llm_fixtures["valid_classification"].to_json) }
 
-      it "does not add or remove tags that are both current and active" do
+      it "returns all active tags including those already present" do
         # LLM says active: ["time sensitive"]
         # Current tags: ["time sensitive"]
-        # Expected to add: []
-        # Expected to remove: []
+        # Returns: ["time sensitive"] (caller determines if already present)
         result = classifier.classify(conversation_with_existing_tags)
 
-        expect(result[:enhancer_tags_to_add]).to eq([])
-        expect(result[:enhancer_tags_to_remove]).to eq([])
+        expect(result[:suggested_enhancers]).to eq(["priority enhancer time sensitive"])
       end
     end
 
@@ -159,8 +131,8 @@ RSpec.describe HelpScout::ConversationClassifier do
       it "keeps valid tags and drops invalid ones" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:enhancer_tags_to_add]).to include("priority enhancer time sensitive")
-        expect(result[:enhancer_tags_to_add]).not_to include("priority enhancer unknown tag")
+        expect(result[:suggested_enhancers]).to include("priority enhancer time sensitive")
+        expect(result[:suggested_enhancers]).not_to include("priority enhancer unknown tag")
       end
     end
 
@@ -170,8 +142,8 @@ RSpec.describe HelpScout::ConversationClassifier do
       it "strips deterministic enhancers from active tags" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:enhancer_tags_to_add]).not_to include("priority enhancer 1+ day old")
-        expect(result[:enhancer_tags_to_add]).to include("priority enhancer time sensitive")
+        expect(result[:suggested_enhancers]).not_to include("priority enhancer 1+ day old")
+        expect(result[:suggested_enhancers]).to include("priority enhancer time sensitive")
       end
     end
 
@@ -182,7 +154,7 @@ RSpec.describe HelpScout::ConversationClassifier do
         result = classifier.classify(conversation_symbol_keys)
 
         expect(result[:priority_tag]).to eq("priority 8 general")
-        expect(result[:enhancer_tags_to_add]).to include("priority enhancer vip")
+        expect(result[:suggested_enhancers]).to include("priority enhancer vip")
       end
     end
 
@@ -193,17 +165,17 @@ RSpec.describe HelpScout::ConversationClassifier do
         result = classifier.classify(conversation_symbol_keys)
 
         expect(result[:priority_tag]).to eq("priority 8 general")
-        expect(result[:enhancer_tags_to_add]).to include("priority enhancer vip")
+        expect(result[:suggested_enhancers]).to include("priority enhancer vip")
       end
     end
 
     context "with missing active_enhancer_tags" do
       before { stub_openai_response(llm_fixtures["missing_active_enhancer_tags"].to_json) }
 
-      it "returns empty hash" do
-        result = classifier.classify(conversation_symbol_keys)
-
-        expect(result).to eq({})
+      it "raises ClassificationError" do
+        expect {
+          classifier.classify(conversation_symbol_keys)
+        }.to raise_error(HelpScout::ConversationClassifier::ClassificationError, /Missing required keys: active_enhancer_tags/)
       end
     end
 
@@ -220,10 +192,10 @@ RSpec.describe HelpScout::ConversationClassifier do
     context "with invalid JSON response" do
       before { stub_openai_response("not valid json {") }
 
-      it "returns empty hash" do
-        result = classifier.classify(conversation_symbol_keys)
-
-        expect(result).to eq({})
+      it "raises ClassificationError" do
+        expect {
+          classifier.classify(conversation_symbol_keys)
+        }.to raise_error(HelpScout::ConversationClassifier::ClassificationError, /LLM Response Validation Failed/)
       end
     end
 
@@ -233,10 +205,10 @@ RSpec.describe HelpScout::ConversationClassifier do
           .to_return(status: 500, body: "Internal Server Error")
       end
 
-      it "returns empty hash" do
-        result = classifier.classify(conversation_symbol_keys)
-
-        expect(result).to eq({})
+      it "raises ClassificationError" do
+        expect {
+          classifier.classify(conversation_symbol_keys)
+        }.to raise_error(HelpScout::ConversationClassifier::ClassificationError, /OpenAI API error/)
       end
     end
 
@@ -246,10 +218,10 @@ RSpec.describe HelpScout::ConversationClassifier do
           .to_timeout
       end
 
-      it "returns empty hash" do
-        result = classifier.classify(conversation_symbol_keys)
-
-        expect(result).to eq({})
+      it "raises ClassificationError" do
+        expect {
+          classifier.classify(conversation_symbol_keys)
+        }.to raise_error(HelpScout::ConversationClassifier::ClassificationError, /execution expired/)
       end
     end
   end

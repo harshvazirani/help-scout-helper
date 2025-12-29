@@ -9,8 +9,6 @@ module Ai
 
       include ::Logging
 
-      LOGGER_CONTEXT = "OpenAiChatAgent"
-
       DEFAULT_MODEL = "gpt-5.2" # Use gpt-5.2 by default during development
       DEFAULT_TEMPERATURE = 0.2 # Low temperature keeps responses predictable
       DEFAULT_MAX_COMPLETION_TOKENS = 1000 # Enough for the JSON payload we expect from the LLM
@@ -19,10 +17,7 @@ module Ai
       def initialize
         access_token = ENV.fetch("OPENAI_API_KEY")
 
-        @client = OpenAI::Client.new(
-          access_token: access_token,
-          request_timeout: DEFAULT_TIMEOUT
-        )
+        @client = OpenAI::Client.new(access_token: access_token, request_timeout: DEFAULT_TIMEOUT)
         @model = ENV.fetch("LLM_MODEL", DEFAULT_MODEL)
       rescue KeyError
         raise AgentError, "Missing OPENAI_API_KEY environment variable"
@@ -32,22 +27,14 @@ module Ai
       # @return [String] JSON string response
       # @raise [AgentError] on API failures
       def chat_json(messages, temperature: DEFAULT_TEMPERATURE, max_completion_tokens: DEFAULT_MAX_COMPLETION_TOKENS)
-        response = @client.chat(
-          parameters: {
-            model: @model,
-            temperature: temperature,
-            max_completion_tokens: max_completion_tokens,
-            messages: messages,
-            response_format: { type: "json_object" }
-          }
-        )
+        parameters = { model: @model, temperature: temperature, messages: messages,
+                       max_completion_tokens: max_completion_tokens,
+                       response_format: { type: "json_object" } }
+        response = @client.chat(parameters: parameters)
 
         # We use string keys here to match the openai gem's return format.
         content = response.dig("choices", 0, "message", "content")
-
-        if content.blank?
-          raise AgentError, "Empty response from OpenAI"
-        end
+        raise AgentError, "Empty response from OpenAI" if content.blank?
 
         content
       rescue Faraday::Error => e

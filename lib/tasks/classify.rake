@@ -38,8 +38,7 @@ namespace :classify do
     puts "Classification Result"
     puts "=" * 60
     puts "\n🏷️  Priority Tag: #{result[:priority_tag]}"
-    puts "➕ Enhancers to Add: #{result[:enhancer_tags_to_add].empty? ? 'None' : result[:enhancer_tags_to_add].join(', ')}"
-    puts "➖ Enhancers to Remove: #{result[:enhancer_tags_to_remove].empty? ? 'None' : result[:enhancer_tags_to_remove].join(', ')}"
+    puts "➕ Suggested Enhancers: #{result[:suggested_enhancers].empty? ? 'None' : result[:suggested_enhancers].join(', ')}"
     puts "📊 Confidence: #{(result[:confidence] * 100).round(1)}%"
     puts "\n📋 Notes:"
     puts "   #{result[:notes]}"
@@ -92,8 +91,7 @@ namespace :classify do
 
       # Brief result summary
       puts "   Priority: #{result[:priority_tag]}"
-      puts "   Add: #{result[:enhancer_tags_to_add].empty? ? 'None' : result[:enhancer_tags_to_add].join(', ')}"
-      puts "   Remove: #{result[:enhancer_tags_to_remove].empty? ? 'None' : result[:enhancer_tags_to_remove].join(', ')}"
+      puts "   Suggested Enhancers: #{result[:suggested_enhancers].empty? ? 'None' : result[:suggested_enhancers].join(', ')}"
       puts "   Confidence: #{(result[:confidence] * 100).round(0)}%"
       puts "   Notes: #{result[:notes]&.truncate(120)}"
     end
@@ -134,27 +132,19 @@ namespace :classify do
       end
     end
 
-    # Check required enhancers to add
+    # Check required suggested enhancers
     if expected[:must_add_enhancers]
-      missing = expected[:must_add_enhancers] - result[:enhancer_tags_to_add]
+      missing = expected[:must_add_enhancers] - result[:suggested_enhancers]
       if missing.any?
-        errors << "Missing required enhancers to add: #{missing.join(', ')}"
+        errors << "Missing required suggested enhancers: #{missing.join(', ')}"
       end
     end
 
-    # Check required enhancers to remove
-    if expected[:must_remove_enhancers]
-      missing = expected[:must_remove_enhancers] - result[:enhancer_tags_to_remove]
-      if missing.any?
-        errors << "Missing required enhancers to remove: #{missing.join(', ')}"
-      end
-    end
-
-    # Check enhancers that must NOT be added
+    # Check enhancers that must NOT be suggested
     if expected[:must_not_add_enhancers]
-      wrongly_added = expected[:must_not_add_enhancers] & result[:enhancer_tags_to_add]
+      wrongly_added = expected[:must_not_add_enhancers] & result[:suggested_enhancers]
       if wrongly_added.any?
-        errors << "Should not have added: #{wrongly_added.join(', ')}"
+        errors << "Should not be suggested: #{wrongly_added.join(', ')}"
       end
     end
 
@@ -293,8 +283,7 @@ module ClassifyScenarios
       ),
       expected: {
         priority_tag_any_of: ["priority 8 general", "priority 9 courtesy mistake/change assistance"],
-        # The customer explicitly said they're not worried anymore, so this enhancer should be REMOVED
-        must_remove_enhancers: ["priority enhancer customer worried"],
+        # The customer explicitly said they're not worried anymore, so this enhancer should NOT be active
         must_not_add_enhancers: ["priority enhancer customer worried"]
       }
     }
