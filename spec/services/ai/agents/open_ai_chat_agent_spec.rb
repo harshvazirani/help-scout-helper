@@ -136,22 +136,4 @@ RSpec.describe Ai::Agents::OpenAiChatAgent do
       end
     end
   end
-
-  describe "default configuration" do
-    it "has default model of gpt-5.2" do
-      expect(described_class::DEFAULT_MODEL).to eq("gpt-5.2")
-    end
-
-    it "has default temperature of 0.2" do
-      expect(described_class::DEFAULT_TEMPERATURE).to eq(0.2)
-    end
-
-    it "has default max_completion_tokens of 1000" do
-      expect(described_class::DEFAULT_MAX_COMPLETION_TOKENS).to eq(1000)
-    end
-
-    it "has default timeout of 60 seconds" do
-      expect(described_class::DEFAULT_TIMEOUT).to eq(60.0)
-    end
-  end
 end

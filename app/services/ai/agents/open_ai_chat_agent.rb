@@ -15,10 +15,11 @@ module Ai
       DEFAULT_TIMEOUT = 60.0 # Start with a generous timeout
 
       def initialize
-        access_token = ENV.fetch("OPENAI_API_KEY")
-
-        @client = OpenAI::Client.new(access_token: access_token, request_timeout: DEFAULT_TIMEOUT)
         @model = ENV.fetch("LLM_MODEL", DEFAULT_MODEL)
+        @client = OpenAI::Client.new(
+          access_token: ENV.fetch("OPENAI_API_KEY"),
+          request_timeout: DEFAULT_TIMEOUT
+        )
       rescue KeyError
         raise AgentError, "Missing OPENAI_API_KEY environment variable"
       end
@@ -27,24 +28,24 @@ module Ai
       # @return [String] JSON string response
       # @raise [AgentError] on API failures
       def chat_json(messages, temperature: DEFAULT_TEMPERATURE, max_completion_tokens: DEFAULT_MAX_COMPLETION_TOKENS)
-        parameters = { model: @model, temperature: temperature, messages: messages,
-                       max_completion_tokens: max_completion_tokens,
-                       response_format: { type: "json_object" } }
-        response = @client.chat(parameters: parameters)
+        response = @client.chat(
+          parameters: {
+            model: @model,
+            messages: messages,
+            temperature: temperature,
+            max_completion_tokens: max_completion_tokens,
+            response_format: { type: "json_object" }
+          }
+        )
 
         # We use string keys here to match the openai gem's return format.
-        content = response.dig("choices", 0, "message", "content")
-        raise AgentError, "Empty response from OpenAI" if content.blank?
-
-        content
-      rescue Faraday::Error => e
-        log_message(:error, "API error: #{e.class} - #{e.message}")
-        log_message(:error, "Response body: #{e.response&.dig(:body)}")
+        response.dig("choices", 0, "message", "content").presence or
+          raise AgentError, "Empty response from OpenAI"
+      rescue Faraday::Error, OpenAI::Error => e
+        body = e.response&.dig(:body) if e.respond_to?(:response)
+        log_message(:error, "API error: #{e.class} - #{e.message} \n#{body}")
         raise AgentError, "OpenAI API error: #{e.message}"
-      rescue OpenAI::Error => e
-        log_message(:error, "API error: #{e.class} - #{e.message}")
-        raise AgentError, "OpenAI API error: #{e.message}"
-      rescue => e
+      rescue StandardError => e
         log_message(:error, "Unexpected error: #{e.class} - #{e.message}")
         raise AgentError, "Unexpected error: #{e.message}"
       end
