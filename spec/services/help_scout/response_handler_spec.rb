@@ -186,4 +186,3 @@ RSpec.describe HelpScout::ResponseHandler do
     end
   end
 end
-

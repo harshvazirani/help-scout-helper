@@ -134,4 +134,3 @@ RSpec.describe HelpScout::TokenManager do
     end
   end
 end
-

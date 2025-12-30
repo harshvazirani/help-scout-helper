@@ -416,4 +416,3 @@ RSpec.describe HelpScout::Conversations do
     end
   end
 end
-

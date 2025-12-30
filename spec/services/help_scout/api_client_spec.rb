@@ -851,4 +851,3 @@ RSpec.describe HelpScout::ApiClient do
     end
   end
 end
-

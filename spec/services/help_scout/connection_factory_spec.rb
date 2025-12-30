@@ -63,4 +63,3 @@ RSpec.describe HelpScout::ConnectionFactory do
     end
   end
 end
-
