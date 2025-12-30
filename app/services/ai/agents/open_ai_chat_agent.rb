@@ -1,0 +1,54 @@
+# frozen_string_literal: true
+
+require "openai"
+
+module Ai
+  module Agents
+    class OpenAiChatAgent
+      class AgentError < StandardError; end
+
+      include ::Logging
+
+      DEFAULT_MODEL = "gpt-5.2" # Use gpt-5.2 by default during development
+      DEFAULT_TEMPERATURE = 0.2 # Low temperature keeps responses predictable
+      DEFAULT_MAX_COMPLETION_TOKENS = 1000 # Enough for the JSON payload we expect from the LLM
+      DEFAULT_TIMEOUT = 60.0 # Start with a generous timeout
+
+      def initialize
+        @model = ENV.fetch("LLM_MODEL", DEFAULT_MODEL)
+        @client = OpenAI::Client.new(
+          access_token: ENV.fetch("OPENAI_API_KEY"),
+          request_timeout: DEFAULT_TIMEOUT
+        )
+      rescue KeyError
+        raise AgentError, "Missing OPENAI_API_KEY environment variable"
+      end
+
+      # @param messages [Array<Hash>] Array of message hashes with :role and :content
+      # @return [String] JSON string response
+      # @raise [AgentError] on API failures
+      def chat_json(messages, temperature: DEFAULT_TEMPERATURE, max_completion_tokens: DEFAULT_MAX_COMPLETION_TOKENS)
+        response = @client.chat(
+          parameters: {
+            model: @model,
+            messages:,
+            temperature:,
+            max_completion_tokens:,
+            response_format: { type: "json_object" }
+          }
+        )
+
+        # We use string keys here to match the openai gem's return format.
+        response.dig("choices", 0, "message", "content").presence or
+          raise AgentError, "Empty response from OpenAI"
+      rescue Faraday::Error, OpenAI::Error => e
+        body = e.response&.dig(:body) if e.respond_to?(:response)
+        log_message(:error, "API error: #{e.class} - #{e.message} \n#{body}")
+        raise AgentError, "OpenAI API error: #{e.message}"
+      rescue StandardError => e
+        log_message(:error, "Unexpected error: #{e.class} - #{e.message}")
+        raise AgentError, "Unexpected error: #{e.message}"
+      end
+    end
+  end
+end
