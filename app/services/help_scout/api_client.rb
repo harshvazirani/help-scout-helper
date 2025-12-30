@@ -26,7 +26,13 @@ module HelpScout
       context = { conversation_id: conversation_id, operation: "get_conversation" }
 
       response = execute_request(:get, path)
-      response = follow_redirect(response, embed: embed) if response.status == 301
+
+      if response.status == 301
+        new_id = response.headers["Location"].split("/").last
+        log_message(:info, "Following redirect to conversation #{new_id}")
+        return get_conversation(new_id, embed: embed) if new_id
+      end
+
       response_handler.handle(response, context: context)
     end
 
@@ -106,20 +112,6 @@ module HelpScout
       error = NetworkError.new("Help Scout API #{message}", original_error: original_error)
       capture_exception(error, { method: method.to_s.upcase, path: path })
       raise error
-    end
-
-    def follow_redirect(response, embed: nil)
-      new_location = response.headers["Location"]
-      return response unless new_location
-
-      match = new_location.match(%r{/conversations/(\d+)})
-      new_id = match&.[](1)
-      return response unless new_id
-
-      log_message(:info, "Following redirect to conversation #{new_id}")
-      path = "conversations/#{new_id}"
-      path += "?embed=#{embed}" if embed.present?
-      execute_request(:get, path)
     end
   end
 end
