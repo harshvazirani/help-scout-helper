@@ -4,9 +4,5 @@ inherit_gem: { rubocop-rails-omakase: rubocop.yml }
 # Overwrite or add rules to create your own house style
 
 # Ignore trailing empty lines and final newline rules
-Layout/TrailingEmptyLines:
-  Enabled: false
-Layout/TrailingWhitespace:
-  Enabled: false
 Layout/SpaceInsideArrayLiteralBrackets:
   Enabled: false
