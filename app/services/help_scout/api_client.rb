@@ -10,11 +10,8 @@ module HelpScout
     include ::Logging
     include ::SentryCapture
 
-    def self.token_manager
-      @token_manager ||= TokenManager.new
-    end
-
     def initialize
+      @token_manager = TokenManager.new
       @response_handler = ResponseHandler.new
       @connection = ConnectionFactory.new.build
     end
@@ -77,10 +74,10 @@ module HelpScout
 
     private
 
-    attr_reader :response_handler
+    attr_reader :token_manager, :response_handler
 
     def execute_request(method, path, body = nil, retry_on_401: true)
-      token = self.class.token_manager.access_token
+      token = token_manager.access_token
 
       response = @connection.public_send(method, path) do |req|
         req.headers["Authorization"] = "Bearer #{token}"
@@ -94,7 +91,7 @@ module HelpScout
       # Auto-retry once on 401 (token may have been revoked externally)
       if response.status == 401 && retry_on_401
         log_message(:info, "Received 401, refreshing token and retrying")
-        self.class.token_manager.invalidate!
+        token_manager.invalidate!
         return execute_request(method, path, body, retry_on_401: false)
       end
 

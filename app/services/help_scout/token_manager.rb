@@ -5,16 +5,18 @@ require_relative "../../../lib/help_scout/error"
 module HelpScout
   # Responsibilities:
   # - Fetching access tokens via client credentials flow
-  # - Caching tokens in-memory with expiry (5-minute safety buffer)
-  # - Thread-safe token access
+  # - Caching tokens in Redis for cross-process sharing
+  # - Thread-safe token access within a process
   # - Token refresh on expiry
   class TokenManager
     include ::Logging
     include ::Parsing
 
     TOKEN_URL = "https://api.helpscout.net/v2/oauth2/token"
+    REDIS_TOKEN_KEY = "helpscout:access_token"
     DEFAULT_EXPIRY = 172_800
-    EXPIRY_BUFFER = 5.minutes
+    # Buffer before token actually expires to avoid edge-case failures
+    EXPIRY_BUFFER_SECONDS = 300
     TIMEOUTS = { open_timeout: 25, read_timeout: 45 }.freeze
     RETRY_OPTIONS = {
       max: 5,
@@ -28,8 +30,6 @@ module HelpScout
       @client_id = ENV["HELPSCOUT_APP_ID"]
       @client_secret = ENV["HELPSCOUT_APP_SECRET"]
       @mutex = Mutex.new
-      @access_token = nil
-      @token_expires_at = nil
 
       raise ArgumentError, "Help Scout client_id is required" if @client_id.blank?
       raise ArgumentError, "Help Scout client_secret is required" if @client_secret.blank?
@@ -37,46 +37,50 @@ module HelpScout
 
     def access_token
       @mutex.synchronize do
-        return @access_token if @access_token.present? && @token_expires_at&.future?
+        cached = redis.get(REDIS_TOKEN_KEY)
+        return cached if cached.present?
 
-        refresh_token!
-        @access_token
+        fetch_and_cache_token!
       end
     end
 
     def invalidate!
       @mutex.synchronize do
-        @access_token = nil
-        @token_expires_at = nil
+        redis.del(REDIS_TOKEN_KEY)
       end
     end
 
     private
 
-    def refresh_token!
-      begin
-        response = connection.post("/v2/oauth2/token") do |req|
-          req.body = {
-            grant_type: "client_credentials",
-            client_id: @client_id,
-            client_secret: @client_secret
-          }
-        end
+    def redis
+      @redis ||= Redis.new(url: Rails.configuration.x.redis.url)
+    end
 
-        unless response.status == 200
-          log_message(:error, "Help Scout Auth Failed: HTTP #{response.status}")
-          raise UnauthorizedError.new("Auth failed: #{response.status}", status_code: response.status)
-        end
-
-        data = standardize_json(response.body)
-        @access_token = data[:access_token]
-        expires_in = data[:expires_in] || DEFAULT_EXPIRY
-        @token_expires_at = Time.current + expires_in.seconds - EXPIRY_BUFFER
-      rescue Faraday::Error => e
-        raise NetworkError.new("Token request failed: #{e.message}", original_error: e)
-      rescue JSON::ParserError => e
-        raise Error.new("Failed to parse Help Scout response: #{e.message}")
+    def fetch_and_cache_token!
+      response = connection.post("/v2/oauth2/token") do |req|
+        req.body = {
+          grant_type: "client_credentials",
+          client_id: @client_id,
+          client_secret: @client_secret
+        }
       end
+
+      unless response.status == 200
+        log_message(:error, "Help Scout Auth Failed: HTTP #{response.status}")
+        raise UnauthorizedError.new("Auth failed: #{response.status}", status_code: response.status)
+      end
+
+      data = standardize_json(response.body)
+      token = data[:access_token]
+      expires_in = data[:expires_in] || DEFAULT_EXPIRY
+      ttl = [expires_in - EXPIRY_BUFFER_SECONDS, 60].max
+
+      redis.setex(REDIS_TOKEN_KEY, ttl, token)
+      token
+    rescue Faraday::Error => e
+      raise NetworkError.new("Token request failed: #{e.message}", original_error: e)
+    rescue JSON::ParserError => e
+      raise Error.new("Failed to parse Help Scout response: #{e.message}")
     end
 
     def connection

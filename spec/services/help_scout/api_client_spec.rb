@@ -6,6 +6,7 @@ RSpec.describe HelpScout::ApiClient do
   let(:client_id) { "test_client_id" }
   let(:client_secret) { "test_client_secret" }
   let(:access_token) { "test_access_token_abc123" }
+  let(:mock_redis) { instance_double(Redis) }
 
   before do
     stub_const("ENV", ENV.to_hash.merge(
@@ -13,8 +14,6 @@ RSpec.describe HelpScout::ApiClient do
       "HELPSCOUT_APP_SECRET" => client_secret,
       "HELP_SCOUT_MAILBOX_ID" => nil
     ))
-    # Reset ApiClient's class-level token manager to ensure no cached token
-    described_class.instance_variable_set(:@token_manager, nil)
   end
 
   let(:client) { described_class.new }
@@ -27,7 +26,28 @@ RSpec.describe HelpScout::ApiClient do
     }.to_json
   end
 
+  # Stubs Redis to return token directly (simulates cached token)
+  def stub_redis_with_cached_token
+    allow(Redis).to receive(:new).and_return(mock_redis)
+    allow(mock_redis).to receive(:get)
+      .with(HelpScout::TokenManager::REDIS_TOKEN_KEY)
+      .and_return(access_token)
+    allow(mock_redis).to receive(:del)
+    allow(mock_redis).to receive(:setex)
+  end
+
+  # Stubs Redis to return nil (no cached token) and accept setex
+  def stub_redis_empty_then_cache
+    allow(Redis).to receive(:new).and_return(mock_redis)
+    allow(mock_redis).to receive(:get)
+      .with(HelpScout::TokenManager::REDIS_TOKEN_KEY)
+      .and_return(nil, access_token)  # nil first time, cached after
+    allow(mock_redis).to receive(:setex)
+    allow(mock_redis).to receive(:del)
+  end
+
   def stub_token_request
+    stub_redis_with_cached_token
     stub_request(:post, "https://api.helpscout.net/v2/oauth2/token")
       .with(body: { grant_type: "client_credentials", client_id: client_id, client_secret: client_secret })
       .to_return(status: 200, body: token_response, headers: { "Content-Type" => "application/json" })
@@ -51,7 +71,10 @@ RSpec.describe HelpScout::ApiClient do
 
   describe "OAuth2 token management" do
     it "fetches an access token before making API requests" do
-      token_stub = stub_token_request
+      stub_redis_empty_then_cache
+      token_stub = stub_request(:post, "https://api.helpscout.net/v2/oauth2/token")
+        .with(body: { grant_type: "client_credentials", client_id: client_id, client_secret: client_secret })
+        .to_return(status: 200, body: token_response, headers: { "Content-Type" => "application/json" })
       api_stub = stub_request(:get, "https://api.helpscout.net/v2/conversations/123")
         .with(headers: { "Authorization" => "Bearer #{access_token}", "Accept" => "application/json" })
         .to_return(status: 200, body: { id: 123 }.to_json)
@@ -62,19 +85,20 @@ RSpec.describe HelpScout::ApiClient do
       expect(api_stub).to have_been_requested.once
     end
 
-    it "reuses the cached token for subsequent requests" do
-      token_stub = stub_token_request
+    it "reuses the cached token from Redis for subsequent requests" do
+      stub_redis_with_cached_token
       api_stub = stub_request(:get, "https://api.helpscout.net/v2/conversations/123")
         .to_return(status: 200, body: { id: 123 }.to_json)
 
       client.get_conversation(123)
       client.get_conversation(123)
 
-      expect(token_stub).to have_been_requested.once
+      # Token should come from Redis, no HTTP token request needed
       expect(api_stub).to have_been_requested.twice
     end
 
     it "raises UnauthorizedError when token request fails" do
+      stub_redis_empty_then_cache
       stub_request(:post, "https://api.helpscout.net/v2/oauth2/token")
         .to_return(status: 401, body: { error: "invalid_client" }.to_json)
 
@@ -476,10 +500,20 @@ RSpec.describe HelpScout::ApiClient do
 
     context "unauthorized (401)" do
       it "auto-retries once with fresh token on 401 API response" do
-        # First token fetch succeeds
-        token_stub = stub_token_request
+        # Redis returns cached token first, then nil after invalidation, then fresh token
+        allow(Redis).to receive(:new).and_return(mock_redis)
+        allow(mock_redis).to receive(:get)
+          .with(HelpScout::TokenManager::REDIS_TOKEN_KEY)
+          .and_return(access_token, nil, "fresh_token_after_retry")
+        allow(mock_redis).to receive(:del)
+        allow(mock_redis).to receive(:setex)
 
-        # First API call returns 401
+        # Token request for refresh after invalidation
+        token_stub = stub_request(:post, "https://api.helpscout.net/v2/oauth2/token")
+          .with(body: { grant_type: "client_credentials", client_id: client_id, client_secret: client_secret })
+          .to_return(status: 200, body: { access_token: "fresh_token_after_retry", expires_in: 172_800 }.to_json)
+
+        # First API call returns 401, second succeeds
         api_stub = stub_request(:get, "https://api.helpscout.net/v2/conversations/123")
           .to_return(
             { status: 401, body: { error: "invalid_token" }.to_json },
@@ -489,7 +523,8 @@ RSpec.describe HelpScout::ApiClient do
         result = client.get_conversation(123)
 
         expect(result[:id]).to eq(123)
-        expect(token_stub).to have_been_requested.twice
+        expect(mock_redis).to have_received(:del).with(HelpScout::TokenManager::REDIS_TOKEN_KEY)
+        expect(token_stub).to have_been_requested.once
         expect(api_stub).to have_been_requested.twice
       end
 
@@ -638,7 +673,8 @@ RSpec.describe HelpScout::ApiClient do
       end
 
       it "raises NetworkError on token request timeout" do
-        # Token request also uses no-retry for this test
+        # Redis returns nil (no cached token), forcing token fetch
+        stub_redis_empty_then_cache
         stub_request(:post, "https://api.helpscout.net/v2/oauth2/token")
           .to_timeout
 
