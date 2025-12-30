@@ -64,6 +64,9 @@ module HelpScout
       Channel: %{channel}
       Current Tags: %{current_tags}
 
+      ## Customer Information
+      %{customer_info}
+
       ## Conversation Threads
       %{threads}
 

@@ -78,7 +78,7 @@ module HelpScout
       ),
       EnhancerTag.new(
         name: "priority enhancer vip",
-        description: "ONLY if message explicitly mentions VIP status or known VIP indicators. Default is NO.",
+        description: "Customer is marked as VIP in their profile OR message mentions VIP status. Customer data is provided below for reference. Default is NO.",
         severity: :red
       ),
       EnhancerTag.new(

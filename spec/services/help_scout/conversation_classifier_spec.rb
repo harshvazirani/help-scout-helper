@@ -28,6 +28,17 @@ RSpec.describe HelpScout::ConversationClassifier do
       )
   end
 
+  # Normalize customer object from Help Scout API format (first/last, jobTitle) to format expected by implementation (first_name/last_name, job_title)
+  def normalize_customer(customer)
+    return nil if customer.nil?
+
+    normalized = customer.dup
+    normalized[:first_name] = normalized.delete(:first) if normalized.key?(:first)
+    normalized[:last_name] = normalized.delete(:last) if normalized.key?(:last)
+    normalized[:job_title] = normalized.delete(:jobTitle) if normalized.key?(:jobTitle)
+    normalized
+  end
+
   describe "#classify" do
     context "with a valid LLM response" do
       before { stub_openai_response(valid_llm_response) }
@@ -59,6 +70,19 @@ RSpec.describe HelpScout::ConversationClassifier do
               messages[0]["content"].include?("priority tag") &&
               messages[1]["role"] == "user" &&
               messages[1]["content"].include?("Delaware C-Corp")
+          }
+      end
+
+      it "includes customer information in the prompt" do
+        customer = normalize_customer(conversation_symbol_keys[:primaryCustomer])
+        classifier.classify(conversation_symbol_keys, customer)
+
+        expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
+          .with { |req|
+            body = JSON.parse(req.body)
+            user_message = body["messages"].find { |m| m["role"] == "user" }
+            user_message["content"].include?("Customer Information") &&
+              user_message["content"].include?("Jane Founder")
           }
       end
     end
@@ -201,6 +225,111 @@ RSpec.describe HelpScout::ConversationClassifier do
         expect {
           classifier.classify(conversation_symbol_keys)
         }.to raise_error(HelpScout::ConversationClassifier::ClassificationError, /execution expired/)
+      end
+    end
+
+    context "with customer information" do
+      before { stub_openai_response(valid_llm_response) }
+
+      it "includes customer info when customer object is provided" do
+        customer = normalize_customer({
+          id: 12345,
+          first: "John",
+          last: "Doe"
+        })
+
+        classifier.classify(conversation_symbol_keys, customer)
+
+        expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
+          .with { |req|
+            body = JSON.parse(req.body)
+            user_message = body["messages"].find { |m| m["role"] == "user" }
+            user_message["content"].include?("Name: John Doe")
+          }
+      end
+
+      it "handles missing customer information gracefully" do
+        classifier.classify(conversation_symbol_keys, nil)
+
+        expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
+          .with { |req|
+            body = JSON.parse(req.body)
+            user_message = body["messages"].find { |m| m["role"] == "user" }
+            user_message["content"].include?("Not available")
+          }
+      end
+
+      it "includes job title when present" do
+        customer = normalize_customer({
+          id: 12345,
+          first: "John",
+          last: "Doe",
+          jobTitle: "CEO"
+        })
+
+        classifier.classify(conversation_symbol_keys, customer)
+
+        expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
+          .with { |req|
+            body = JSON.parse(req.body)
+            user_message = body["messages"].find { |m| m["role"] == "user" }
+            user_message["content"].include?("Job Title: CEO")
+          }
+      end
+
+      it "includes organization information when present" do
+        customer = normalize_customer({
+          id: 12345,
+          first: "John",
+          last: "Doe",
+          organization: "Acme Corp",
+          organizationId: 35
+        })
+
+        classifier.classify(conversation_symbol_keys, customer)
+
+        expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
+          .with { |req|
+            body = JSON.parse(req.body)
+            user_message = body["messages"].find { |m| m["role"] == "user" }
+            user_message["content"].include?("Organization: Acme Corp")
+          }
+      end
+
+      it "includes background/notes when present" do
+        customer = normalize_customer({
+          id: 12345,
+          first: "John",
+          last: "Doe",
+          background: "VIP customer with special handling requirements"
+        })
+
+        classifier.classify(conversation_symbol_keys, customer)
+
+        expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
+          .with { |req|
+            body = JSON.parse(req.body)
+            user_message = body["messages"].find { |m| m["role"] == "user" }
+            user_message["content"].include?("Notes:") &&
+              user_message["content"].include?("VIP customer")
+          }
+      end
+
+      it "handles customer with only name" do
+        customer = normalize_customer({
+          id: 12345,
+          first: "John",
+          last: "Doe"
+        })
+
+        classifier.classify(conversation_symbol_keys, customer)
+
+        expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
+          .with { |req|
+            body = JSON.parse(req.body)
+            user_message = body["messages"].find { |m| m["role"] == "user" }
+            user_message["content"].include?("Name: John Doe")
+          }
       end
     end
   end

@@ -21,10 +21,10 @@ module HelpScout
       @agent = ::Ai::Agents::OpenAiChatAgent.new
     end
 
-    def classify(conversation)
+    def classify(conversation, customer = nil)
       conversation = normalize_conversation(conversation)
 
-      raw_response = @agent.chat_json(build_messages(conversation))
+      raw_response = @agent.chat_json(build_messages(conversation, customer))
 
       parse_response(raw_response)
     rescue Ai::Agents::OpenAiChatAgent::AgentError, ParseError => e
@@ -34,7 +34,7 @@ module HelpScout
 
     private
 
-    def build_messages(conversation)
+    def build_messages(conversation, customer)
       system_prompt = format(SYSTEM_TEMPLATE,
                              priority_tags: formatted_priority_tags,
                              enhancer_tags: formatted_llm_enhancer_tags)
@@ -47,6 +47,7 @@ module HelpScout
                            current_tags:,
                            subject: conversation[:subject],
                            channel: conversation[:type] || "email",
+                           customer_info: format_customer_info(customer),
                            threads: format_threads(conversation[:threads]))
 
       [{ role: "system", content: system_prompt },
@@ -69,6 +70,20 @@ module HelpScout
              .last(MAX_THREADS_TO_INCLUDE)
              .map(&method(:format_single_thread))
              .join("\n\n")
+    end
+
+    def format_customer_info(customer)
+      name = customer&.values_at(:first_name, :last_name)&.join(" ")&.squish.presence
+      return "Not available" if name.blank?
+
+      metadata = {
+        "Name" => name,
+        "Job Title" => customer[:job_title],
+        "Organization" => customer[:organization],
+        "Notes" => customer[:background]&.squish&.truncate(200, separator: /\s/)
+      }.compact_blank
+
+      metadata.map { |*parts| parts.join(": ") }.join(" | ")
     end
 
     def format_single_thread(thread)
