@@ -52,6 +52,7 @@ module HelpScout
       conversation_id = delivery.conversation_id
       if SUPPORTED_EVENTS.include?(delivery.event_name)
         delivery.enqueue!
+        HelpScoutCategorizeConversationJob.perform_async(conversation_id, delivery.id)
         log_message(:info, "Enqueued job", conversation_id:, event_name:, delivery_id: delivery.id)
         { success: true, delivery:, reason: :enqueued }
       else

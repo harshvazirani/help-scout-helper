@@ -70,6 +70,10 @@ module HelpScout
       Array(conversation[:tags]).filter_map { |t| t[:tag] }
     end
 
+    def update_tags!(tag_names)
+      self.class.default_client.update_tags(conversation_id, tag_names)
+    end
+
     def customer_waiting_since # Intentionally avoiding the :customer_waiting_since field help scout returns
       return unless threads.last && customer_thread?(threads.last)
 

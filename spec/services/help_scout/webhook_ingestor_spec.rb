@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "sidekiq/testing"
 
 RSpec.describe HelpScout::WebhookIngestor do
   let(:conversation_id) { 12345 }
@@ -13,6 +14,11 @@ RSpec.describe HelpScout::WebhookIngestor do
       status: "active",
       subject: "Test conversation"
     }.to_json
+  end
+
+  before do
+    Sidekiq::Testing.fake!
+    HelpScoutCategorizeConversationJob.jobs.clear
   end
 
   describe ".call" do
@@ -43,6 +49,16 @@ RSpec.describe HelpScout::WebhookIngestor do
         delivery = result[:delivery]
         expect(delivery.conversation_id).to eq(conversation_id)
         expect(delivery.event_name).to eq(event_name)
+      end
+
+      it "enqueues HelpScoutCategorizeConversationJob with conversation_id and delivery_id" do
+        expect {
+          described_class.new(payload, event_name).call
+        }.to change(HelpScoutCategorizeConversationJob.jobs, :size).by(1)
+
+        job = HelpScoutCategorizeConversationJob.jobs.last
+        expect(job["args"][0]).to eq(conversation_id)
+        expect(job["args"][1]).to be_a(Integer)
       end
     end
 
@@ -77,6 +93,12 @@ RSpec.describe HelpScout::WebhookIngestor do
           expect(result[:reason]).to eq(:unsupported_event)
           expect(result[:delivery].status).to eq("skipped")
         end
+      end
+
+      it "does not enqueue HelpScoutCategorizeConversationJob for unsupported events" do
+        expect {
+          described_class.new(payload, "convo.assigned").call
+        }.not_to change(HelpScoutCategorizeConversationJob.jobs, :size)
       end
     end
 
@@ -136,6 +158,7 @@ RSpec.describe HelpScout::WebhookIngestor do
       end
 
       it "logs when job is enqueued" do
+        allow(Rails.logger).to receive(:info)
         expect(Rails.logger).to receive(:info).with(/Enqueued job.*conversation_id=#{conversation_id}/)
 
         described_class.new(payload, event_name).call

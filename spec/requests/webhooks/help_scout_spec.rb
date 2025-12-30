@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "sidekiq/testing"
 
 RSpec.describe "Webhooks::HelpScout", type: :request do
   let(:secret) { "test_webhook_secret_123" }
@@ -30,6 +31,8 @@ RSpec.describe "Webhooks::HelpScout", type: :request do
   end
 
   before do
+    Sidekiq::Testing.fake!
+    HelpScoutCategorizeConversationJob.jobs.clear
     stub_const("ENV", ENV.to_hash.merge("HELPSCOUT_WEBHOOK_SECRET" => secret))
   end
 
