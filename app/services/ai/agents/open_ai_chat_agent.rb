@@ -31,9 +31,9 @@ module Ai
         response = @client.chat(
           parameters: {
             model: @model,
-            messages: messages,
-            temperature: temperature,
-            max_completion_tokens: max_completion_tokens,
+            messages:,
+            temperature:,
+            max_completion_tokens:,
             response_format: { type: "json_object" }
           }
         )

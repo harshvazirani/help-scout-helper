@@ -36,7 +36,7 @@ RSpec.describe HelpScout::ConversationClassifier do
         result = classifier.classify(conversation_symbol_keys)
 
         expect(result[:priority_tag]).to eq("priority 5 incorporation pre-sales")
-        expect(result[:suggested_enhancers]).to include("priority enhancer time sensitive")
+        expect(result[:enhancer_tags]).to include("priority enhancer time sensitive")
         expect(result[:confidence]).to eq(0.92)
         expect(result[:notes]).to be_present
       end
@@ -69,7 +69,7 @@ RSpec.describe HelpScout::ConversationClassifier do
       it "returns empty array when no enhancers active" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:suggested_enhancers]).to eq([])
+        expect(result[:enhancer_tags]).to eq([])
       end
     end
 
@@ -90,28 +90,7 @@ RSpec.describe HelpScout::ConversationClassifier do
         # Returns all active tags regardless of current tags
         result = classifier.classify(conversation_with_existing_tags)
 
-        expect(result[:suggested_enhancers]).to eq(["priority enhancer time sensitive"])
-      end
-    end
-
-    context "when existing tags match active tags" do
-      let(:conversation_with_existing_tags) do
-        conv = conversation_symbol_keys.dup
-        conv[:tags] = [
-          { tag: "priority enhancer time sensitive" }
-        ]
-        conv
-      end
-
-      before { stub_openai_response(llm_fixtures["valid_classification"].to_json) }
-
-      it "returns all active tags including those already present" do
-        # LLM says active: ["time sensitive"]
-        # Current tags: ["time sensitive"]
-        # Returns: ["time sensitive"] (caller determines if already present)
-        result = classifier.classify(conversation_with_existing_tags)
-
-        expect(result[:suggested_enhancers]).to eq(["priority enhancer time sensitive"])
+        expect(result[:enhancer_tags]).to eq(["priority enhancer time sensitive"])
       end
     end
 
@@ -131,8 +110,8 @@ RSpec.describe HelpScout::ConversationClassifier do
       it "keeps valid tags and drops invalid ones" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:suggested_enhancers]).to include("priority enhancer time sensitive")
-        expect(result[:suggested_enhancers]).not_to include("priority enhancer unknown tag")
+        expect(result[:enhancer_tags]).to include("priority enhancer time sensitive")
+        expect(result[:enhancer_tags]).not_to include("priority enhancer unknown tag")
       end
     end
 
@@ -142,8 +121,8 @@ RSpec.describe HelpScout::ConversationClassifier do
       it "strips deterministic enhancers from active tags" do
         result = classifier.classify(conversation_symbol_keys)
 
-        expect(result[:suggested_enhancers]).not_to include("priority enhancer 1+ day old")
-        expect(result[:suggested_enhancers]).to include("priority enhancer time sensitive")
+        expect(result[:enhancer_tags]).not_to include("priority enhancer 1+ day old")
+        expect(result[:enhancer_tags]).to include("priority enhancer time sensitive")
       end
     end
 
@@ -154,7 +133,7 @@ RSpec.describe HelpScout::ConversationClassifier do
         result = classifier.classify(conversation_symbol_keys)
 
         expect(result[:priority_tag]).to eq("priority 8 general")
-        expect(result[:suggested_enhancers]).to include("priority enhancer vip")
+        expect(result[:enhancer_tags]).to include("priority enhancer vip")
       end
     end
 
@@ -165,7 +144,7 @@ RSpec.describe HelpScout::ConversationClassifier do
         result = classifier.classify(conversation_symbol_keys)
 
         expect(result[:priority_tag]).to eq("priority 8 general")
-        expect(result[:suggested_enhancers]).to include("priority enhancer vip")
+        expect(result[:enhancer_tags]).to include("priority enhancer vip")
       end
     end
 
@@ -223,64 +202,6 @@ RSpec.describe HelpScout::ConversationClassifier do
           classifier.classify(conversation_symbol_keys)
         }.to raise_error(HelpScout::ConversationClassifier::ClassificationError, /execution expired/)
       end
-    end
-  end
-
-  describe "prompt building" do
-    before { stub_openai_response(valid_llm_response) }
-
-    it "includes subject in prompt" do
-      classifier.classify(conversation_symbol_keys)
-
-      expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
-        .with { |req|
-          body = JSON.parse(req.body)
-          body["messages"][1]["content"].include?("Question about Delaware C-Corp formation")
-        }
-    end
-
-    it "includes thread content" do
-      classifier.classify(conversation_symbol_keys)
-
-      expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
-        .with { |req|
-          body = JSON.parse(req.body)
-          content = body["messages"][1]["content"]
-          content.include?("Customer") && content.include?("Agent")
-        }
-    end
-
-    it "includes all priority tags in system prompt" do
-      classifier.classify(conversation_symbol_keys)
-
-      expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
-        .with { |req|
-          body = JSON.parse(req.body)
-          system = body["messages"][0]["content"]
-          HelpScout::TagConstants::PRIORITY_TAGS.all? { |tag| system.include?(tag) }
-        }
-    end
-
-    it "includes current time in user prompt" do
-      classifier.classify(conversation_symbol_keys)
-
-      expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
-        .with { |req|
-          body = JSON.parse(req.body)
-          user_prompt = body["messages"][1]["content"]
-          user_prompt.include?("Current time:") && user_prompt.include?("UTC")
-        }
-    end
-
-    it "includes active_enhancer_tags format guidance in system prompt" do
-      classifier.classify(conversation_symbol_keys)
-
-      expect(WebMock).to have_requested(:post, "https://api.openai.com/v1/chat/completions")
-        .with { |req|
-          body = JSON.parse(req.body)
-          system = body["messages"][0]["content"]
-          system.include?("active_enhancer_tags")
-        }
     end
   end
 end

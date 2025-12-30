@@ -17,27 +17,14 @@ module HelpScout
     ENHANCERS_KEY = :active_enhancer_tags.freeze
     SENDER_TYPE_MAPPING = { customer: "Customer", user: "Agent" }.with_indifferent_access.freeze
 
+    def initialize
+      @agent = ::Ai::Agents::OpenAiChatAgent.new
+    end
+
     def classify(conversation)
       conversation = normalize_conversation(conversation)
 
-      system_prompt = format(SYSTEM_TEMPLATE,
-                             priority_tags: formatted_priority_tags,
-                             enhancer_tags: formatted_llm_enhancer_tags)
-
-      current_tags = conversation[:tags]&.join(", ").presence || "None"
-      current_time = Time.current.utc.strftime("%Y-%m-%d %H:%M UTC (%A)")
-
-      user_prompt = format(USER_TEMPLATE,
-                           current_time: current_time,
-                           subject: conversation[:subject],
-                           channel: conversation[:type] || "email",
-                           current_tags: current_tags,
-                           threads: format_threads(conversation[:threads]))
-
-      messages = [{ role: "system", content: system_prompt },
-                  { role: "user", content: user_prompt }]
-
-      raw_response = ::Ai::Agents::OpenAiChatAgent.new.chat_json(messages)
+      raw_response = @agent.chat_json(build_messages(conversation))
 
       parse_response(raw_response)
     rescue Ai::Agents::OpenAiChatAgent::AgentError, ParseError => e
@@ -47,12 +34,32 @@ module HelpScout
 
     private
 
+    def build_messages(conversation)
+      system_prompt = format(SYSTEM_TEMPLATE,
+                             priority_tags: formatted_priority_tags,
+                             enhancer_tags: formatted_llm_enhancer_tags)
+
+      current_tags = conversation[:tags]&.join(", ").presence || "None"
+      current_time = Time.current.utc.strftime("%Y-%m-%d %H:%M UTC (%A)")
+
+      user_prompt = format(USER_TEMPLATE,
+                           current_time:,
+                           current_tags:,
+                           subject: conversation[:subject],
+                           channel: conversation[:type] || "email",
+                           threads: format_threads(conversation[:threads]))
+
+      [{ role: "system", content: system_prompt },
+       { role: "user", content: user_prompt }]
+    end
+
     # Normalize conversation to handle Help Scout API inconsistencies
     def normalize_conversation(conversation)
       conversation.deep_transform_keys! { |key| key.to_s.underscore.to_sym rescue key }
-      conversation[:tags] = Array(conversation[:tags]).map { |t| t.is_a?(Hash) ? t[:tag] : t.to_s }
-      conversation[:threads] = conversation.dig(:_embedded, :threads) || conversation[:threads] || []
-      conversation
+      conversation.tap do |c|
+        c[:tags] = Array(c[:tags]).map { |t| t.try(:[], :tag) || t.to_s }
+        c[:threads] = c.dig(:_embedded, :threads) || c[:threads] || []
+      end
     end
 
     def format_threads(threads)
@@ -60,7 +67,7 @@ module HelpScout
 
       threads.sort_by { |t| Time.parse(t[:created_at]) rescue Time.now.utc }
              .last(MAX_THREADS_TO_INCLUDE)
-             .map { |thread| format_single_thread(thread) }
+             .map(&method(:format_single_thread))
              .join("\n\n")
     end
 
@@ -68,7 +75,7 @@ module HelpScout
       sender = SENDER_TYPE_MAPPING[thread.dig(:source, :via)] || "Unknown"
       timestamp = thread[:created_at] || "Unknown time"
       # Remove HTML tags
-      content = thread[:body].to_s.gsub(/<[^>]+>/, " ")
+      content = ActionController::Base.helpers.strip_tags(thread[:body].to_s)
       body = content.squish.truncate(
         MAX_THREAD_CONTENT_LENGTH,
         separator: /\s/,
@@ -80,22 +87,24 @@ module HelpScout
 
     # Handles malformed responses, invalid tags, and deterministic enhancers
     def parse_response(raw_response)
-      cleaned = raw_response.to_s.gsub(/\A```(?:json)?|```\z/, "").strip
+      cleaned = raw_response.to_s.gsub(/\A```(?:json)?|```\z/m, "").squish
       payload = standardize_json(cleaned)
 
       missing_keys = REQUIRED_KEYS - payload.keys
       raise ParseError, "Missing required keys: #{missing_keys.join(', ')}" if missing_keys.any?
       raise ParseError, "#{ENHANCERS_KEY} must be an array" unless payload[ENHANCERS_KEY].is_a?(Array)
 
-      enhancer_tags = payload[:active_enhancer_tags] || []
-      enhancer_tags = enhancer_tags.map { |t| canonical_llm_enhancer_tag(t) }.compact.uniq
-      priority_tag = canonical_priority_tag(payload[:priority_tag])
+      enhancer_tags = Array(payload[:active_enhancer_tags])
+                        .map { |t| canonical_llm_enhancer_tag(t) }
+                        .compact
+                        .uniq
+      priority_tag = canonical_priority_tag(payload[:priority_tag]) || DEFAULT_PRIORITY_TAG
 
       {
-        priority_tag: priority_tag || DEFAULT_PRIORITY_TAG,
-        suggested_enhancers: enhancer_tags,
+        enhancer_tags:,
+        priority_tag:,
         confidence: payload[:confidence].to_f.clamp(0.0, 1.0),
-        notes: payload[:notes].to_s.strip.truncate(500)
+        notes: payload[:notes].to_s.squish.truncate(500)
       }
     rescue JSON::ParserError => e
       raise ParseError, "LLM Response Validation Failed: #{e.message}"
