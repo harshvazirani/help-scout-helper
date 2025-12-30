@@ -5,6 +5,11 @@ Rails.application.routes.draw do
   # Can be used by load balancers and uptime monitors to verify that the app is live.
   get "up" => "rails/health#show", as: :rails_health_check
 
+  # Help Scout webhook endpoint
+  namespace :webhooks do
+    post "help_scout", to: "help_scout#webhook_delivery"
+  end
+
   # Defines the root path route ("/")
   # root "posts#index"
 end

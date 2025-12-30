@@ -10,8 +10,19 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 0) do
+ActiveRecord::Schema[8.1].define(version: 2025_12_24_154119) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
+
+  create_table "help_scout_webhook_deliveries", force: :cascade do |t|
+    t.bigint "conversation_id", null: false
+    t.datetime "created_at", null: false
+    t.string "event_name", null: false
+    t.datetime "received_at", null: false
+    t.integer "status", default: 0, null: false
+    t.datetime "updated_at", null: false
+    t.index ["conversation_id"], name: "index_help_scout_webhook_deliveries_on_conversation_id"
+    t.index ["received_at"], name: "index_help_scout_webhook_deliveries_on_received_at"
+  end
 end
