@@ -33,7 +33,7 @@ module HelpScout
       # Extract variables directly from the hash
       retry_info => { env:, retry_count:, exception: }
 
-      log_params = { retry_count: retry_count, method: env&.method&.to_s&.upcase, path: env&.url&.path }
+      log_params = { retry_count:, method: env&.method&.to_s&.upcase, path: env&.url&.path }
 
       if exception
         log_message(:info, "Retry after exception", log_params.merge(exception: exception.class.name))

@@ -39,8 +39,7 @@ module HelpScout
       handle_rate_limit!(response, body, context) if response.status == 429
 
       mapping = ERROR_MAPPING.fetch(response.status) do
-        raise Error.new("Unexpected status #{response.status}",
-                        status_code: response.status, log_ref: body[:log_ref])
+        { class: Error, message: "Unexpected status #{response.status}", log_level: :error }
       end
 
       raise_mapped_error(mapping, response.status, body, context)
@@ -68,7 +67,7 @@ module HelpScout
 
       raise RateLimitError.new(
         "Help Scout API rate limit exceeded",
-        retry_after: retry_after,
+        retry_after:,
         status_code: 429,
         log_ref: body[:log_ref]
       )
@@ -85,10 +84,8 @@ module HelpScout
 
     # Help Scout can return structured error responses with an _embedded.errors array or simple errors
     def build_error_message(body, default)
-      errors = body.dig(:_embedded, :errors)
-
-      if errors.is_a?(Array)
-        errors.map { |e| format_error_item(e) }.join("; ")
+      if body.dig(:_embedded, :errors).is_a?(Array)
+        body.dig(:_embedded, :errors).map(&method(:format_error_item)).join("; ")
       else
         body[:message] || body[:error] || default
       end
@@ -98,7 +95,7 @@ module HelpScout
       [
         error[:path],
         error[:message],
-        error[:rejected_value] ? "(value: #{error[:rejected_value]})" : nil
+        error[:rejected_value]&.then { |v| "(value: #{v})" }
       ].compact.join(" ")
     end
   end

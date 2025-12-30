@@ -180,7 +180,7 @@ RSpec.describe HelpScout::ResponseHandler do
 
         expect(Rails.logger).to receive(:error).with(/conversation_id=123/)
 
-        expect { handler.handle(response, context: context) }
+        expect { handler.handle(response, context:) }
           .to raise_error(HelpScout::ServerError)
       end
     end

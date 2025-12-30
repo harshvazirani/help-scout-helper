@@ -42,6 +42,8 @@ RSpec.describe HelpScout::Conversations do
       allow(ENV).to receive(:[]).with("HELPSCOUT_APP_ID").and_return(client_id)
       allow(ENV).to receive(:[]).with("HELPSCOUT_APP_SECRET").and_return(client_secret)
       allow(ENV).to receive(:[]).with("HELP_SCOUT_MAILBOX_ID").and_return(nil)
+      # Stub the constant since it's evaluated at class load time
+      stub_const("HelpScout::ApiClient::MAILBOX_ID", nil)
     end
 
     describe ".get_all_unassigned" do
@@ -57,9 +59,11 @@ RSpec.describe HelpScout::Conversations do
           "page" => { "number" => 2, "totalPages" => 2, "totalElements" => 4 }
         }
 
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+        stub_request(:get, "https://api.helpscout.net/v2/conversations")
+          .with(query: hash_including("query" => '(assigned:"Unassigned")', "sortField" => "createdAt", "sortOrder" => "asc", "status" => "all"))
           .to_return(status: 200, body: page1_response.to_json)
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?page=2&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+        stub_request(:get, "https://api.helpscout.net/v2/conversations")
+          .with(query: hash_including("page" => "2", "query" => '(assigned:"Unassigned")', "sortField" => "createdAt", "sortOrder" => "asc", "status" => "all"))
           .to_return(status: 200, body: page2_response.to_json)
 
         result = described_class.get_all_unassigned
@@ -76,7 +80,8 @@ RSpec.describe HelpScout::Conversations do
           "page" => { "number" => 1, "totalPages" => 1, "totalElements" => 1 }
         }
 
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+        stub_request(:get, "https://api.helpscout.net/v2/conversations")
+          .with(query: hash_including("query" => '(assigned:"Unassigned")', "sortField" => "createdAt", "sortOrder" => "asc", "status" => "all"))
           .to_return(status: 200, body: single_page_response.to_json)
 
         result = described_class.get_all_unassigned
@@ -96,9 +101,11 @@ RSpec.describe HelpScout::Conversations do
           "page" => { "number" => 2, "totalPages" => 5, "totalElements" => 10 }
         }
 
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+        stub_request(:get, "https://api.helpscout.net/v2/conversations")
+          .with(query: hash_including("query" => '(assigned:"Unassigned")', "sortField" => "createdAt", "sortOrder" => "asc", "status" => "all"))
           .to_return(status: 200, body: page1_response.to_json)
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?page=2&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+        stub_request(:get, "https://api.helpscout.net/v2/conversations")
+          .with(query: hash_including("page" => "2", "query" => '(assigned:"Unassigned")', "sortField" => "createdAt", "sortOrder" => "asc", "status" => "all"))
           .to_return(status: 200, body: page2_response.to_json)
 
         result = described_class.get_all_unassigned(per_page: 25, max_pages: 2)
@@ -119,9 +126,11 @@ RSpec.describe HelpScout::Conversations do
           "page" => { "number" => 2, "totalPages" => 10, "totalElements" => 10 }
         }
 
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+        stub_request(:get, "https://api.helpscout.net/v2/conversations")
+          .with(query: hash_including("query" => '(assigned:"Unassigned")', "sortField" => "createdAt", "sortOrder" => "asc", "status" => "all"))
           .to_return(status: 200, body: page1_response.to_json)
-        stub_request(:get, "https://api.helpscout.net/v2/conversations?page=2&query=%28assigned%3A%22Unassigned%22%29&sortField=createdAt&sortOrder=asc&status=all")
+        stub_request(:get, "https://api.helpscout.net/v2/conversations")
+          .with(query: hash_including("page" => "2", "query" => '(assigned:"Unassigned")', "sortField" => "createdAt", "sortOrder" => "asc", "status" => "all"))
           .to_return(status: 200, body: page2_response.to_json)
 
         result = described_class.get_all_unassigned(per_page: 25, max_pages: 2)

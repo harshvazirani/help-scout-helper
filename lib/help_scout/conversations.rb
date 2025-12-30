@@ -4,7 +4,7 @@ module HelpScout
   # Resource-focused facade, delegates to ApiClient
   # @see https://developer.helpscout.com/mailbox-api/endpoints/conversations/
   class Conversations
-    IGNORE_THREAD_TYPES = %w[lineitem forwardparent forwardchild].freeze
+    IGNORE_THREAD_TYPES = %w[lineitem forwardparent forwardchild].to_set.freeze
 
     class << self
       # Fetch unassigned conversations (paginating through all pages)
@@ -14,7 +14,7 @@ module HelpScout
         page = 1
 
         loop do
-          response = default_client.fetch_unassigned_conversations(page: page, per_page: per_page)
+          response = default_client.fetch_unassigned_conversations(page:, per_page:)
           conversations = response&.dig(:_embedded, :conversations) || []
           all_conversations.concat(conversations)
 
@@ -29,12 +29,9 @@ module HelpScout
 
       # @param embed [Symbol, nil] Default embed :threads
       def get(id, embed: :threads)
-        default_client.get_conversation(id, embed: embed)
+        default_client.get_conversation(id, embed:)
       end
 
-      # Update tags for a conversation (full replacement)
-      # @param tag_names [Array<String>]
-      # @return [Hash] Response data (empty on success)
       def update_tags(id, tag_names)
         default_client.update_tags(id, tag_names)
       end
@@ -53,7 +50,7 @@ module HelpScout
 
     # Memoized conversation data with embedded threads
     def conversation
-      @conversation ||= self.class.default_client.get_conversation(@conversation_id, embed: :threads)
+      @conversation ||= self.class.get(conversation_id)
     end
 
     def customer
@@ -64,43 +61,44 @@ module HelpScout
     end
 
     def threads
-      @threads ||= begin
-                     (conversation.dig(:_embedded, :threads) || [])
-                       .reject { |t| IGNORE_THREAD_TYPES.include?(t[:type]) }
-                       .sort_by { |t| Time.parse(t[:created_at]) rescue Time.now.utc }
-                   end
+      @threads ||= Array(conversation.dig(:_embedded, :threads))
+                     .reject { |t| IGNORE_THREAD_TYPES.include?(t[:type]) }
+                     .sort_by { |t| t[:created_at]&.to_time || Time.zone.at(0) }
     end
 
     def tags
-      (conversation[:tags] || []).map { |t| t[:tag] }.compact
+      Array(conversation[:tags]).filter_map { |t| t[:tag] }
     end
 
     def customer_waiting_since # Intentionally avoiding the :customer_waiting_since field help scout returns
-      return nil unless threads.last&.dig(:source, :via) == "customer"
+      return unless threads.last && customer_thread?(threads.last)
 
-      Time.parse(threads.last[:created_at])
+      threads.last[:created_at].to_time
     end
 
     def latest_customer_thread
-      threads.reverse_each.find { |t| t.dig(:source, :via) == "customer" }
+      threads.reverse_each.find { |t| customer_thread?(t) }
     end
 
     def latest_agent_reply
-      threads.reverse_each.find { |t| t.dig(:source, :via) == "user" }
+      threads.reverse_each.find { |t| agent_thread?(t) }
     end
 
     def unreplied_customer_messages(channel_filter = nil)
-      count = 0
+      threads.reverse_each
+             .take_while { |t| !agent_thread?(t) }
+             .count { |t| customer_thread?(t) && (channel_filter.blank? || t.dig(:source, :type) == channel_filter) }
+    end
 
-      threads.reverse_each do |t|
-        break if t.dig(:source, :via) == "user"  # Agent reply found
+    private
 
-        if t.dig(:source, :via) == "customer"
-          count += 1 if channel_filter.blank? || t.dig(:source, :type) == channel_filter
-        end
-      end
+    # Helper predicates make the main logic read like English
+    def customer_thread?(thread)
+      thread.dig(:source, :via) == "customer"
+    end
 
-      count
+    def agent_thread?(thread)
+      thread.dig(:source, :via) == "user"
     end
   end
 end
